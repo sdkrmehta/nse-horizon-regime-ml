@@ -1,0 +1,42 @@
+{
+  "Random_5Fold_CV": {
+    "auc_diff_min": 0.0129,
+    "auc_diff_max": 0.1374,
+    "auc_diff_mean": 0.0716,
+    "ic_diff_min": 0.001,
+    "ic_diff_max": 0.0886,
+    "ic_diff_mean": 0.0412
+  },
+  "Random_5Fold_Matched_OOS": {
+    "auc_diff_min": 0.0127,
+    "auc_diff_max": 0.1817,
+    "auc_diff_mean": 0.0952,
+    "ic_diff_min": -0.0308,
+    "ic_diff_max": 0.1189,
+    "ic_diff_mean": 0.0425
+  },
+  "Unpurged_WF_ScalerLeak": {
+    "auc_mean": 0.0004,
+    "auc_median": 0.0003,
+    "auc_neg_count": 6,
+    "auc_min": -0.0073,
+    "auc_max": 0.0094,
+    "ic_mean": 0.001,
+    "ic_median": 0.0005,
+    "ic_neg_count": 4,
+    "ic_min": -0.0047,
+    "ic_max": 0.0146
+  },
+  "Unpurged_WF_CleanScaler": {
+    "auc_mean": 0.0005,
+    "auc_median": -0.0001,
+    "auc_neg_count": 7,
+    "auc_min": -0.0042,
+    "auc_max": 0.0079,
+    "ic_mean": -0.0002,
+    "ic_median": 0.0006,
+    "ic_neg_count": 4,
+    "ic_min": -0.0086,
+    "ic_max": 0.0067
+  }
+}

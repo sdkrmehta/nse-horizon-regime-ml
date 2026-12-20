@@ -107,6 +107,7 @@ class SplitResult:
     scaler: StandardScaler
     regime_col: str
     feature_cols_used: list = field(default_factory=list)
+    train_medians: np.ndarray | None = None
     split_metadata: dict = field(default_factory=dict)
 
 
@@ -307,6 +308,7 @@ class WalkForwardSplitter:
                     scaler=scaler,
                     regime_col=regime_col,
                     feature_cols_used=valid_feat_cols,
+                    train_medians=train_medians.to_numpy(dtype=np.float64),
                     split_metadata=metadata,
                 )
 
@@ -328,8 +330,14 @@ class WalkForwardSplitter:
         target_return_col = f"fwd_return_{h}d"
         cols = split.feature_cols_used or self.feature_cols
 
-        X_train_raw = df.iloc[split.train_idx][cols].replace([np.inf, -np.inf], np.nan).fillna(0).values
-        X_test_raw  = df.iloc[split.test_idx][cols].replace([np.inf, -np.inf], np.nan).fillna(0).values
+        X_train_df = df.iloc[split.train_idx][cols].replace([np.inf, -np.inf], np.nan)
+        X_test_df  = df.iloc[split.test_idx][cols].replace([np.inf, -np.inf], np.nan)
+        if split.train_medians is not None:
+            meds = pd.Series(split.train_medians, index=cols)
+        else:
+            meds = X_train_df.median().fillna(0.0)
+        X_train_raw = X_train_df.fillna(meds).values
+        X_test_raw  = X_test_df.fillna(meds).values
 
         # Scale using training-fitted scaler
         X_train = split.scaler.transform(X_train_raw)

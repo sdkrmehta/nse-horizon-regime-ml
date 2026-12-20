@@ -153,13 +153,16 @@ def backtest_1d(
     )
 
     dates = signal_pivot.index.sort_values()
-    gross_rets, net_rets, turnovers = [], [], []
+    gross_rets, net_rets, turnovers, valid_dates = [], [], [], []
     prev_weights = pd.Series(0.0, index=signal_pivot.columns)
 
     for date in dates:
+        # Skip trailing dates where all forward 1-day returns are NaN (prevents phantom 0% day)
+        if date not in return_pivot.index or return_pivot.loc[date].notna().sum() == 0:
+            continue
         signals  = signal_pivot.loc[date].astype(float)
         n_long   = signals.sum()
-        fwd_rets = return_pivot.loc[date] if date in return_pivot.index else pd.Series(0.0, index=signal_pivot.columns)
+        fwd_rets = return_pivot.loc[date]
 
         if n_long > 0:
             weights   = signals / n_long
@@ -177,10 +180,11 @@ def backtest_1d(
         gross_rets.append(gross_ret)
         net_rets.append(net_ret)
         turnovers.append(turnover)
+        valid_dates.append(date)
         prev_weights = weights
 
-    gross_daily = pd.Series(gross_rets, index=dates, name="gross")
-    net_daily   = pd.Series(net_rets,   index=dates, name="net")
+    gross_daily = pd.Series(gross_rets, index=valid_dates, name="gross")
+    net_daily   = pd.Series(net_rets,   index=valid_dates, name="net")
 
     gross_m = compute_portfolio_metrics(gross_daily, "gross", TRADING_DAYS_PER_YEAR)
     net_m   = compute_portfolio_metrics(net_daily,   "net",   TRADING_DAYS_PER_YEAR)
@@ -281,6 +285,7 @@ def compute_benchmark(preds_1d: pd.DataFrame) -> dict:
         preds_1d
         .groupby("Date")["fwd_return_1d"]
         .mean()  # equal-weight average of all stocks
+        .dropna()
     )
     return compute_portfolio_metrics(daily_ret, "bah")
 

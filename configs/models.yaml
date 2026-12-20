@@ -64,5 +64,45 @@ evaluation:
     - "recall"
     - "log_loss"
   report_per_regime: true          # Break down metrics by Low/Med/High vol regime
-  report_per_horizon: true         # Break down metrics by 1-day and 5-day horizon
-  random_seeds: [42]               # Single seed for baseline/tabular training; multi-seed in robustness analysis
+  report_per_horizon: true         # Track B: 1d & 5d; Track A (v2): 1d, 5d, 10d, 20d
+  random_seeds: [42]               # Single seed for Track B baseline; multi-seed in Track A
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. Track A (v2) Reference Hyperparameters (Frozen — Documentation Mirror)
+# ─────────────────────────────────────────────────────────────────────────────
+# Track B sections (1-5) above are preserved verbatim for legacy provenance.
+# Track A models live in `src/train_upgraded_models.py` (NB05), `notebooks/04`,
+# `notebooks/06`, `src/ablation_xgb_fixed.py`, `src/rq4_leakage_ablation.py`,
+# and `src/shap_explainability.py`.
+track_a_reference:
+  horizons: [1, 5, 10, 20]
+  n_features_full: 75
+  n_features_base36_actual: 35     # Legacy key retained; day_of_week -> dow_sin/dow_cos
+  purge_days_formula: "h + 1"
+  embargo_days: 5
+  fixed_xgb_ablation_and_shap:
+    n_estimators: 150
+    max_depth: 3
+    learning_rate: 0.03
+    subsample: 0.75
+    colsample_bytree: 0.7
+    min_child_weight: 80
+    reg_alpha: 0.5
+    reg_lambda: 5.0
+    early_stopping: false
+    ablation_seeds: [42, 101, 202]
+  rq4_fixed_models:
+    seed: 42
+    logreg_C: 0.05
+    rf: {n_estimators: 200, max_depth: 5, min_samples_leaf: 80, max_features: "sqrt"}
+    xgb: {n_estimators: 200, max_depth: 3, learning_rate: 0.03, subsample: 0.75, colsample_bytree: 0.7, min_child_weight: 80, reg_alpha: 0.5, reg_lambda: 5.0}
+  nb04_sequence_models:
+    framework: "tensorflow/keras (Kaggle-only in local CPU env)"
+    seeds: 3
+    models: ["LSTM_Huber_CS", "GRU_Huber_CS"]
+    note: "Archived NB04 used zero imputation clean(X) before StandardScaler."
+  nb06_deep_and_catboost_models:
+    framework: "pytorch + catboost (catboost Kaggle-only in local CPU env)"
+    neural_seeds: 5
+    resmlp_params: 13633
+    models: ["ElasticNet_CS", "ExtraTrees_CS", "CatBoost_Huber_CS", "CatBoost_Cls_CS", "CatBoost_Rank_CS", "ANN_ResMLP_CS", "ANN_RankMLP_CS", "TCN_CS", "CS_Transformer"]

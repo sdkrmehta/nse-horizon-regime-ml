@@ -14,7 +14,7 @@ horizon,split_a,split_b,spearman_r,kendalls_W,chi2,p_value
 1,split_4,split_5,0.8471,,,
 1,split_4,split_6_final,0.7609,,,
 1,split_5,split_6_final,0.774,,,
-1,ALL,ALL,0.6961,0.7489,332.5193,0.0
+1,ALL,ALL,0.6961,0.7468,331.5672,0.0
 5,split_1,split_2,0.7216,,,
 5,split_1,split_3,0.6904,,,
 5,split_1,split_4,0.6661,,,
@@ -30,7 +30,7 @@ horizon,split_a,split_b,spearman_r,kendalls_W,chi2,p_value
 5,split_4,split_5,0.7949,,,
 5,split_4,split_6_final,0.7416,,,
 5,split_5,split_6_final,0.7716,,,
-5,ALL,ALL,0.7088,0.7605,337.6667,0.0
+5,ALL,ALL,0.7088,0.7573,336.2268,0.0
 10,split_1,split_2,0.7279,,,
 10,split_1,split_3,0.7179,,,
 10,split_1,split_4,0.7731,,,
@@ -46,7 +46,7 @@ horizon,split_a,split_b,spearman_r,kendalls_W,chi2,p_value
 10,split_4,split_5,0.8021,,,
 10,split_4,split_6_final,0.7501,,,
 10,split_5,split_6_final,0.8645,,,
-10,ALL,ALL,0.7641,0.8005,355.4077,0.0
+10,ALL,ALL,0.7641,0.8033,356.685,0.0
 20,split_1,split_2,0.8308,,,
 20,split_1,split_3,0.7977,,,
 20,split_1,split_4,0.7238,,,
@@ -62,4 +62,4 @@ horizon,split_a,split_b,spearman_r,kendalls_W,chi2,p_value
 20,split_4,split_5,0.8459,,,
 20,split_4,split_6_final,0.8354,,,
 20,split_5,split_6_final,0.8893,,,
-20,ALL,ALL,0.8062,0.8364,371.3705,0.0
+20,ALL,ALL,0.8062,0.8385,372.2866,0.0

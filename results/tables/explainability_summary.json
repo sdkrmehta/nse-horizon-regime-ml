@@ -1,6 +1,7 @@
 {
   "n_features": 75,
   "primary_model": "XGBClassifier_fixed150_depth3_lr0.03_regL5_mcw80_median_imputed",
+  "kendalls_W_method": "tie_corrected_average_ranks",
   "top5_features_1d": [
     {
       "feature": "mkt_return_1d",
@@ -47,10 +48,14 @@
   ],
   "stability_spearman_1d": 0.6961,
   "stability_spearman_5d": 0.7088,
-  "kendalls_W_1d": 0.7489,
-  "kendalls_W_5d": 0.7605,
-  "es_kendalls_W_1d": 0.5392,
-  "es_kendalls_W_5d": 0.5526,
+  "kendalls_W_1d": 0.7468,
+  "kendalls_W_5d": 0.7573,
+  "kendalls_W_10d": 0.8033,
+  "kendalls_W_20d": 0.8385,
+  "es_kendalls_W_1d": 0.5147,
+  "es_kendalls_W_5d": 0.5697,
+  "es_kendalls_W_10d": 0.6245,
+  "es_kendalls_W_20d": 0.584,
   "es_stability_spearman_1d": 0.4109,
   "es_stability_spearman_5d": 0.4864,
   "es_max_split_mass_share_5d": 0.349,
@@ -75,6 +80,78 @@
       "Low_vs_Medium": 0.9904,
       "High_vs_Low": 0.9765,
       "High_vs_Medium": 0.9905
+    }
+  },
+  "cs_top5_features_1d": [
+    {
+      "feature": "close_loc_value",
+      "mean_abs_shap": 0.02507
+    },
+    {
+      "feature": "cs_rank_return_2d",
+      "mean_abs_shap": 0.019619
+    },
+    {
+      "feature": "intraday_ret_5d_mean",
+      "mean_abs_shap": 0.012573
+    },
+    {
+      "feature": "volatility_10d",
+      "mean_abs_shap": 0.011735
+    },
+    {
+      "feature": "cs_z_return_2d",
+      "mean_abs_shap": 0.011107
+    }
+  ],
+  "cs_top5_features_5d": [
+    {
+      "feature": "cs_z_amihud_20d",
+      "mean_abs_shap": 0.034611
+    },
+    {
+      "feature": "volatility_20d",
+      "mean_abs_shap": 0.027487
+    },
+    {
+      "feature": "cs_rank_rsi_14",
+      "mean_abs_shap": 0.027261
+    },
+    {
+      "feature": "vol_ratio_vs_mkt_20d",
+      "mean_abs_shap": 0.021096
+    },
+    {
+      "feature": "cs_rank_close_loc_value",
+      "mean_abs_shap": 0.020701
+    }
+  ],
+  "cs_stability_spearman_1d": 0.6693,
+  "cs_stability_spearman_5d": 0.7903,
+  "cs_kendalls_W_1d": 0.7244,
+  "cs_kendalls_W_5d": 0.8253,
+  "cs_kendalls_W_10d": 0.8199,
+  "cs_kendalls_W_20d": 0.8485,
+  "cs_regime_spearman": {
+    "1d": {
+      "Low_vs_Medium": 0.9398,
+      "High_vs_Low": 0.88,
+      "High_vs_Medium": 0.9772
+    },
+    "5d": {
+      "Low_vs_Medium": 0.9797,
+      "High_vs_Low": 0.9519,
+      "High_vs_Medium": 0.9818
+    },
+    "10d": {
+      "Low_vs_Medium": 0.983,
+      "High_vs_Low": 0.9551,
+      "High_vs_Medium": 0.9847
+    },
+    "20d": {
+      "Low_vs_Medium": 0.9855,
+      "High_vs_Low": 0.9728,
+      "High_vs_Medium": 0.9846
     }
   }
 }

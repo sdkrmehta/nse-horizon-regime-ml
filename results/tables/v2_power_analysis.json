@@ -1,6 +1,9 @@
 {
   "n_oos_days": 1359,
   "n_oos_years": 5.39,
+  "ref_strategy": "20d_XGB_Cls_Base36_Top5Tr20",
+  "ref_strategy_n_days": 1340,
+  "ref_strategy_n_years": 5.32,
   "ref_strategy_te_ann_pct": 4.44,
   "se_ann_alpha_pp": 1.93,
   "mde_ann_alpha_80pct_pp": 5.4,

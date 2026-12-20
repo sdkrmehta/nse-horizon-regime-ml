@@ -210,11 +210,20 @@ def main():
     ic_rows = []
     ic_series_map: dict[tuple[int, str], pd.Series] = {}
     for (h, m), g in all_base.groupby(["horizon", "model"]):
+        all_dates_g = pd.DatetimeIndex(sorted(g.dropna(subset=["fwd_return"])["Date"].unique()))
+        nunq_day = g.groupby("Date")["signal_score"].nunique()
+        n_total_days = int(len(all_dates_g))
+        n_const_days = int((nunq_day.reindex(all_dates_g).fillna(0) <= 1).sum())
         ics = daily_spearman_series(g, "signal_score", "fwd_return")
         ic_series_map[(h, m)] = ics
         nw_lag = max(int(h) + 2, int(np.floor(4.0 * (len(ics) / 100.0) ** (2.0 / 9.0))))
         mu, se, nw_t, nw_p, n_d = newey_west_stats(ics.values, max_lag=nw_lag)
         raw_t = float(mu / (ics.std(ddof=1) / np.sqrt(n_d))) if ics.std(ddof=1) > 0 else 0.0
+
+        # Zero-fill sensitivity for constant cross-section early-stop collapse days
+        ics_zf = ics.reindex(all_dates_g).fillna(0.0)
+        nw_lag_zf = max(int(h) + 2, int(np.floor(4.0 * (len(ics_zf) / 100.0) ** (2.0 / 9.0))))
+        mu_zf, _, nw_t_zf, nw_p_zf, _ = newey_west_stats(ics_zf.values, max_lag=nw_lag_zf)
 
         g_dev = g[g["split"] != "split_6_final"]
         g_hld = g[g["split"] == "split_6_final"]
@@ -234,12 +243,14 @@ def main():
         acc_raw = accuracy_score(y_raw, g["y_pred_dir"].astype(int))
 
         ic_rows.append({
-            "horizon": int(h), "model": m, "n_days": n_d, "nw_lag": nw_lag,
+            "horizon": int(h), "model": m, "n_days": n_d, "n_total_days": n_total_days,
+            "n_const_days": n_const_days, "nw_lag": nw_lag,
             "cs_ic_exact": mu,
             "cs_ic_all": round(mu, 5), "nw_se": round(se, 5),
             "ci95_lo": round(mu - 1.96 * se, 5), "ci95_hi": round(mu + 1.96 * se, 5),
             "raw_t": round(raw_t, 3), "adj_t_sqrt_h": round(raw_t / np.sqrt(h), 3),
             "nw_t": round(nw_t, 3), "nw_p": nw_p,
+            "cs_ic_zero_fill": round(mu_zf, 5), "nw_t_zf": round(nw_t_zf, 3), "nw_p_zf": nw_p_zf,
             "cs_ic_20_24": round(float(ics_dev.mean()), 5), "nw_t_20_24": round(nw_t_dev, 3),
             "cs_ic_25H1": round(float(ics_hld.mean()), 5),
             "splits_pos": f"{sp_pos}/6",
@@ -254,13 +265,15 @@ def main():
     ic_df["pass_nw_05"] = ic_df["nw_p"] < 0.05
     ic_df["pass_bh_05"] = ic_df["bh_q_96"] < 0.05
     ic_df["pass_bonf_05"] = ic_df["nw_p"] < (0.05 / len(ic_df))
+    ic_df["bh_q_96_zf"] = bh_fdr(ic_df["nw_p_zf"].values)
+    ic_df["pass_bh_05_zf"] = ic_df["bh_q_96_zf"] < 0.05
     ic_df = ic_df.sort_values(["horizon", "cs_ic_exact"], ascending=[True, False]).reset_index(drop=True)
     ic_exact_piv = ic_df.pivot(index="model", columns="horizon", values="cs_ic_exact")
     ic_df_out = ic_df.drop(columns=["cs_ic_exact"])
     ic_df_out.to_csv(OUT_DIR / "v2_ic_stats_hac_fdr.csv", index=False)
-    logger.info("Saved v2_ic_stats_hac_fdr.csv | nw_p<0.05: %d/%d | BH q<0.05: %d/%d | Bonf: %d/%d",
+    logger.info("Saved v2_ic_stats_hac_fdr.csv | nw_p<0.05: %d/%d | BH q<0.05: %d/%d | BH_zf q<0.05: %d/%d | Bonf: %d/%d",
                 ic_df["pass_nw_05"].sum(), len(ic_df), ic_df["pass_bh_05"].sum(), len(ic_df),
-                ic_df["pass_bonf_05"].sum(), len(ic_df))
+                ic_df["pass_bh_05_zf"].sum(), len(ic_df), ic_df["pass_bonf_05"].sum(), len(ic_df))
 
     # ── 1b. Yahoo Finance 2025-03-18 Stale-Bar Sensitivity (20 affected dates) ─
     glitch_start = pd.Timestamp("2025-03-18")
@@ -437,20 +450,40 @@ def main():
     logger.info("Saved v2_regime_analysis.csv (%d rows, het_p<0.05: %d/%d)", len(reg_df), n_het, len(reg_df))
 
     # ── 4. Formal v2 Horizon Ranking Concordance (RQ2 / H2, UNROUNDED ICs) ───
+    def _kendall_w_tie_corr(piv_sub: pd.DataFrame) -> tuple[float, float, float, int]:
+        mat_r = np.vstack([stats.rankdata(-piv_sub[h].values, method="average") for h in HORIZONS])
+        m_j, n_i = mat_r.shape
+        t_sum = 0.0
+        for r in mat_r:
+            _, cnts = np.unique(r, return_counts=True)
+            t_sum += float(np.sum(cnts ** 3 - cnts))
+        s_val = float(np.sum((mat_r.sum(axis=0) - m_j * (n_i + 1) / 2.0) ** 2))
+        denom = m_j ** 2 * (n_i ** 3 - n_i) - m_j * t_sum
+        w_val = float(12.0 * s_val / denom) if denom > 0 else 0.0
+        chi2_val = float(m_j * (n_i - 1) * w_val)
+        p_val = float(1.0 - stats.chi2.cdf(chi2_val, df=n_i - 1))
+        return w_val, chi2_val, p_val, int(n_i)
+
     rk_piv = ic_exact_piv.copy()
-    mat = np.vstack([rk_piv[h].rank(ascending=False).values for h in HORIZONS])
-    m_judges, n_items = mat.shape
-    S = np.sum((mat.sum(axis=0) - m_judges * (n_items + 1) / 2.0) ** 2)
-    W = float(12.0 * S / (m_judges ** 2 * (n_items ** 3 - n_items)))
-    chi2_w = m_judges * (n_items - 1) * W
-    p_w = float(1.0 - stats.chi2.cdf(chi2_w, df=n_items - 1))
-    h_rows = [{"comparison": "ALL_4_HORIZONS_KENDALL_W", "stat": round(W, 4), "chi2": round(chi2_w, 2), "p_value": round(p_w, 4)}]
+    W, chi2_w, p_w, n_all_m = _kendall_w_tie_corr(rk_piv)
+    rk_ex_coll = rk_piv.drop(index=["XGB_Cls_Base36", "XGB_Cls_Raw"], errors="ignore")
+    W_ec, chi2_ec, p_ec, n_ec_m = _kendall_w_tie_corr(rk_ex_coll)
+    rk_ml_only = rk_piv.drop(index=["Reversal2d", "Mom20d"], errors="ignore")
+    W_ml, chi2_ml, p_ml, n_ml_m = _kendall_w_tie_corr(rk_ml_only)
+    h_rows = [
+        {"comparison": "ALL_4_HORIZONS_KENDALL_W", "n_models": n_all_m, "stat": round(W, 4), "chi2": round(chi2_w, 2), "p_value": round(p_w, 4)},
+        {"comparison": "EX_COLLAPSED_XGB_22_KENDALL_W", "n_models": n_ec_m, "stat": round(W_ec, 4), "chi2": round(chi2_ec, 2), "p_value": round(p_ec, 4)},
+        {"comparison": "ML_ONLY_22_KENDALL_W", "n_models": n_ml_m, "stat": round(W_ml, 4), "chi2": round(chi2_ml, 2), "p_value": round(p_ml, 4)},
+    ]
     for i, h1 in enumerate(HORIZONS):
         for h2 in HORIZONS[i + 1:]:
             rho, p_rho = stats.spearmanr(rk_piv[h1], rk_piv[h2])
-            h_rows.append({"comparison": f"Spearman_{h1}d_vs_{h2}d", "stat": round(float(rho), 4), "chi2": np.nan, "p_value": round(float(p_rho), 4)})
+            h_rows.append({"comparison": f"Spearman_{h1}d_vs_{h2}d", "n_models": n_all_m, "stat": round(float(rho), 4), "chi2": np.nan, "p_value": round(float(p_rho), 4)})
     pd.DataFrame(h_rows).to_csv(OUT_DIR / "v2_horizon_ranking.csv", index=False)
-    logger.info("Saved v2_horizon_ranking.csv (unrounded) | Kendall's W = %.4f (p=%.4f)", W, p_w)
+    logger.info(
+        "Saved v2_horizon_ranking.csv | All24 W=%.4f (p=%.4f) | ExColl22 W=%.4f (p=%.4f) | ML22 W=%.4f (p=%.4f)",
+        W, p_w, W_ec, p_ec, W_ml, p_ml,
+    )
 
     # ── 5. Formal v2 Causal Regime-Conditional Routing (RQ3 / H3) at 28 bps ───
     r1_close = stk.pivot_table(index="Date", columns="Ticker", values="fwd_return_1d", aggfunc="first")
@@ -637,19 +670,24 @@ def main():
         len(common_idx), nsei_cagr, ew_pr_cagr, ew_pr_cagr - nsei_cagr, ew_cagr, ew_cagr - ew_pr_cagr, ew_cagr - nsei_cagr,
     )
 
+    # Benchmark rows (PR, TR, and causal vol-targeted EW-15 TR + 6% cash explicitly separated!)
+    ew_1d_vt_scale = get_vt_scale(common_idx, p05, 1, "RF_Raw")
+    ew_1d_vt_w = pd.DataFrame(1.0 / r1_close.shape[1], index=common_idx, columns=r1_close.columns).mul(ew_1d_vt_scale, axis=0)
+    ew_1d_vt6, _ = simulate_weights(ew_1d_vt_w, r1_close, 0.0, 0.06)
+
     audit_rows = []
-    # Benchmark rows (PR vs TR explicitly separated!)
-    for b_lbl, br in [
-        ("BENCH_NSEI_Nifty50_PR", nsei_1d),
-        ("BENCH_EW15_Close_PR", ew_1d_pr),
-        ("BENCH_EW15_AdjClose_TR", ew_1d),
+    for b_lbl, br, b_cash in [
+        ("BENCH_NSEI_Nifty50_PR", nsei_1d, 0.0),
+        ("BENCH_EW15_Close_PR", ew_1d_pr, 0.0),
+        ("BENCH_EW15_AdjClose_TR", ew_1d, 0.0),
+        ("BENCH_EW15_VolTg6_TR", ew_1d_vt6, 6.0),
     ]:
         bc = float((1 + br).prod() ** (TRADING_DAYS / len(br)) - 1) * 100
         bv = float(br.std() * np.sqrt(TRADING_DAYS))
         eq = (1 + br).cumprod()
         bdd = float((eq / eq.cummax() - 1).min()) * 100
         audit_rows.append({
-            "strategy": b_lbl, "horizon": 0, "rt_bps": 0.0, "cash_pct": 0.0, "n_days": len(br),
+            "strategy": b_lbl, "horizon": 0, "rt_bps": 0.0, "cash_pct": b_cash, "n_days": len(br),
             "cagr_pct": round(bc, 2), "sharpe_rf0": round(float(br.mean() * TRADING_DAYS / bv), 2),
             "sharpe_rf6": round(float((br.mean() * TRADING_DAYS - RF_ANNUAL) / bv), 2),
             "max_dd_pct": round(bdd, 2), "turn_x_yr": 0.0, "two_way_turn_x_yr": 0.0,
@@ -807,6 +845,9 @@ def main():
     power_out = {
         "n_oos_days": len(common_idx),
         "n_oos_years": round(n_yrs_oos, 2),
+        "ref_strategy": "20d_XGB_Cls_Base36_Top5Tr20",
+        "ref_strategy_n_days": int(len(diff_b36)),
+        "ref_strategy_n_years": round(float(len(diff_b36) / TRADING_DAYS), 2),
         "ref_strategy_te_ann_pct": round(te_ann * 100.0, 2),
         "se_ann_alpha_pp": round(se_alpha_ann_pp, 2),
         "mde_ann_alpha_80pct_pp": round(mde_alpha_pp, 2),
@@ -815,16 +856,84 @@ def main():
     }
     with open(OUT_DIR / "v2_power_analysis.json", "w") as f:
         json.dump(power_out, f, indent=2)
-    logger.info("Saved v2_power_analysis.json | alpha MDE=%.2f pp/yr | yrs for 3pp=%.1f", mde_alpha_pp, yrs_for_3pp)
+    logger.info("Saved v2_power_analysis.json | alpha MDE=%.2f pp/yr | yrs for 3pp=%.1f (ref n=%d, %.2fy)",
+                mde_alpha_pp, yrs_for_3pp, len(diff_b36), len(diff_b36) / TRADING_DAYS)
+
+    # Extra dynamic audit metadata so report_generator.py has ZERO hardcoded headline stats
+    k04 = set(zip(p04["Date"], p04["Ticker"], p04["horizon"]))
+    k05 = set(zip(p05["Date"], p05["Ticker"], p05["horizon"]))
+    k06 = set(zip(p06["Date"], p06["Ticker"], p06["horizon"]))
+    feat_list = [l.strip() for l in (ROOT / "data/processed/feature_list.txt").read_text(encoding="utf-8").splitlines() if l.strip()]
+    oos_stk = stk[stk["Date"] >= pd.Timestamp("2020-01-01")]
+    oos_nan_mask = oos_stk[feat_list].isna()
+    oos_nan_rows_df = oos_stk[oos_nan_mask.any(axis=1)]
+    nsei_raw = raw_ohlcv[raw_ohlcv["Ticker"] == "^NSEI"]
+    stk_raw = raw_ohlcv[raw_ohlcv["Ticker"] != "^NSEI"]
+    nsei_missing_dates = sorted(set(stk_raw["Date"].unique()) - set(nsei_raw["Date"].unique()))
+    val_audit_path = ROOT / "data/processed/validation_audit.json"
+    val_audits = json.loads(val_audit_path.read_text(encoding="utf-8")) if val_audit_path.is_file() else []
+    legacy_ml_path = ROOT / "artifacts/kaggle/tabular_ml_models/results_all_splits.csv"
+    legacy_s1_tr = int(pd.read_csv(legacy_ml_path).query("split == 'split_1' and horizon == 1")["train_rows"].iloc[0]) if legacy_ml_path.is_file() else -1
+    all_stk_dates_arr = np.sort(np.unique(stk["Date"].values.astype("datetime64[ns]")))
+    min_gap_h = {}
+    for va in val_audits:
+        hh = int(va["horizon"])
+        p_max = int(np.searchsorted(all_stk_dates_arr, np.datetime64(pd.Timestamp(va["train_date_max"]), "ns")))
+        p_min = int(np.searchsorted(all_stk_dates_arr, np.datetime64(pd.Timestamp(va["test_date_min"]), "ns")))
+        gap = p_min - p_max
+        min_gap_h[str(hh)] = min(min_gap_h.get(str(hh), gap), gap)
+
+    # 1d Ensemble_CS EW_Pos (28 bps RT) & CoreTilt turnover range from NB05 strategy_grid.csv
+    en1_piv = build_score_piv(p05, 1, "Ensemble_CS")
+    en1_pos = (en1_piv > 0).astype(float)
+    w_en1_pos = en1_pos.div(en1_pos.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
+    en1_net, en1_turn = simulate_weights(w_en1_pos, r1_close, 28.0, 0.0)
+    en1_cagr = float((1 + en1_net).prod() ** (TRADING_DAYS / len(en1_net)) - 1) * 100
+    en1_vol = float(en1_net.std() * np.sqrt(TRADING_DAYS))
+    en1_eq = (1 + en1_net).cumprod()
+    en1_dd = float((en1_eq / en1_eq.cummax() - 1).min()) * 100
+    en1_ew = r1_close.reindex(w_en1_pos.index).mean(axis=1).fillna(0.0)
+    en1_alpha_mu, _, en1_alpha_t, _, _ = newey_west_stats((en1_net - en1_ew).values)
+
+    ct_df = full_pool_df[full_pool_df["rule"] == "CoreTilt_Tr20"]
+    ct_turn_col = "turn_x_yr" if "turn_x_yr" in ct_df.columns else "turnover_ann"
+    ct_turns = (ct_df[ct_turn_col] * (0.5 if ct_turn_col == "turnover_ann" else 1.0)).dropna()
+
+    # Exact benchmark max drawdowns
+    bench_map = {r["strategy"]: r for r in audit_rows if r["horizon"] == 0}
+    worst_sens = sens_df.loc[sens_df["delta_ic"].abs().idxmax()]
+    xgb1_t20_row = sa28[sa28["strategy"] == "1d_XGB_Rank_CS_Top5Tr20"].iloc[0]
 
     summary = {
         "nb05_source": str(p05_src.relative_to(ROOT)).replace("\\", "/"),
+        "n_total_rows": int(len(ft)),
+        "n_stock_rows": int(len(stk)),
+        "n_nsei_rows": int(len(bench_ft)),
+        "n_dates_total": int(stk["Date"].nunique()),
+        "nsei_max_adj_close_diff": float((nsei_raw["Close"] - nsei_raw["Adj Close"]).abs().max()),
+        "nsei_missing_dates_count": int(len(nsei_missing_dates)),
+        "zero_vol_stock_rows": int((stk_raw["Volume"] == 0).sum()),
+        "oos_nan_feature_cells": int(oos_nan_mask.sum().sum()),
+        "oos_nan_rows": int(len(oos_nan_rows_df)),
+        "oos_nan_dates_count": int(oos_nan_rows_df["Date"].nunique()),
+        "oos_nan_date_min": str(oos_nan_rows_df["Date"].min().date()) if len(oos_nan_rows_df) else "",
+        "oos_nan_date_max": str(oos_nan_rows_df["Date"].max().date()) if len(oos_nan_rows_df) else "",
+        "nb04_key_count": int(len(k04)),
+        "nb05_key_count": int(len(k05)),
+        "nb06_key_count": int(len(k06)),
+        "key_intersection_count": int(len(k04 & k05 & k06)),
+        "val_audits_passed": int(sum(1 for va in val_audits if va.get("passed"))),
+        "val_audits_total": int(len(val_audits)),
+        "min_gap_by_horizon": min_gap_h,
+        "legacy_split1_train_rows": legacy_s1_tr,
         "n_base_models": int(all_base["model"].nunique()),
         "n_ic_tests": int(len(ic_df)),
         "ic_pass_nw_p05": int(ic_df["pass_nw_05"].sum()),
         "ic_pass_bh_q05": int(ic_df["pass_bh_05"].sum()),
         "ic_pass_bonf_05": int(ic_df["pass_bonf_05"].sum()),
         "ic_pass_bh_by_h": {str(k): int(v) for k, v in ic_df[ic_df["pass_bh_05"]].groupby("horizon").size().items()},
+        "ic_pass_bh_q05_zf": int(ic_df["pass_bh_05_zf"].sum()),
+        "ic_pass_bh_zf_by_h": {str(k): int(v) for k, v in ic_df[ic_df["pass_bh_05_zf"]].groupby("horizon").size().items()},
         "ew15_cagr_pct": round(ew_cagr, 2),
         "ew15_pr_cagr_pct": round(ew_pr_cagr, 2),
         "nsei_cagr_pct": round(nsei_cagr, 2),
@@ -833,15 +942,45 @@ def main():
         "price_surv_ew_gap_pp": round(ew_pr_cagr - nsei_cagr, 2),
         "ew15_sharpe_rf0": round(float(ew_1d.mean() * TRADING_DAYS / ew_vol), 2),
         "ew15_sharpe_rf6": round(float((ew_1d.mean() * TRADING_DAYS - RF_ANNUAL) / ew_vol), 2),
+        "ew15_max_dd_pct": bench_map["BENCH_EW15_AdjClose_TR"]["max_dd_pct"],
         "ew15_pr_sharpe_rf0": round(float(ew_1d_pr.mean() * TRADING_DAYS / ew_pr_vol), 2),
         "ew15_pr_sharpe_rf6": round(float((ew_1d_pr.mean() * TRADING_DAYS - RF_ANNUAL) / ew_pr_vol), 2),
+        "ew15_pr_max_dd_pct": bench_map["BENCH_EW15_Close_PR"]["max_dd_pct"],
+        "ew15_vt6_cagr_pct": bench_map["BENCH_EW15_VolTg6_TR"]["cagr_pct"],
+        "ew15_vt6_sharpe_rf0": bench_map["BENCH_EW15_VolTg6_TR"]["sharpe_rf0"],
+        "ew15_vt6_sharpe_rf6": bench_map["BENCH_EW15_VolTg6_TR"]["sharpe_rf6"],
+        "ew15_vt6_max_dd_pct": bench_map["BENCH_EW15_VolTg6_TR"]["max_dd_pct"],
         "nsei_sharpe_rf0": round(float(nsei_1d.mean() * TRADING_DAYS / nsei_vol), 2),
         "nsei_sharpe_rf6": round(float((nsei_1d.mean() * TRADING_DAYS - RF_ANNUAL) / nsei_vol), 2),
+        "nsei_max_dd_pct": bench_map["BENCH_NSEI_Nifty50_PR"]["max_dd_pct"],
+        "ens1d_ewpos_cagr_pct": round(en1_cagr, 2),
+        "ens1d_ewpos_sharpe_rf0": round(float(en1_net.mean() * TRADING_DAYS / en1_vol), 2),
+        "ens1d_ewpos_sharpe_rf6": round(float((en1_net.mean() * TRADING_DAYS - RF_ANNUAL) / en1_vol), 2),
+        "ens1d_ewpos_max_dd_pct": round(en1_dd, 2),
+        "ens1d_ewpos_turn_x_yr": round(0.5 * float(en1_turn.mean() * TRADING_DAYS), 1),
+        "ens1d_ewpos_alpha_pct": round(float(en1_alpha_mu * TRADING_DAYS * 100), 2),
+        "ens1d_ewpos_alpha_nw_t": round(float(en1_alpha_t), 2),
+        "xgb1d_top5tr20_cagr_pct": float(xgb1_t20_row["cagr_pct"]),
+        "xgb1d_top5tr20_turn_x_yr": float(xgb1_t20_row["turn_x_yr"]),
+        "dynamic_add_lo_pp": round(float(sa28["dynamic_add_pp"].min()), 2),
+        "dynamic_add_hi_pp": round(float(sa28["dynamic_add_pp"].max()), 2),
+        "coretilt_turn_min_x_yr": round(float(ct_turns.min()), 2) if len(ct_turns) else None,
+        "coretilt_turn_max_x_yr": round(float(ct_turns.max()), 2) if len(ct_turns) else None,
+        "coretilt_turn_med_x_yr": round(float(ct_turns.median()), 2) if len(ct_turns) else None,
+        "max_n_gaps_low": int(reg_df["n_gaps_Low"].max()),
+        "max_n_gaps_med": int(reg_df["n_gaps_Medium"].max()),
+        "max_n_gaps_high": int(reg_df["n_gaps_High"].max()),
         "horizon_kendall_W": round(W, 4),
         "horizon_kendall_chi2": round(chi2_w, 2),
         "horizon_kendall_p": round(p_w, 4),
+        "horizon_ex_coll22_kendall_W": round(W_ec, 4),
+        "horizon_ex_coll22_kendall_p": round(p_ec, 4),
+        "horizon_ml22_kendall_W": round(W_ml, 4),
+        "horizon_ml22_kendall_p": round(p_ml, 4),
         "regime_het_p05_count": f"{n_het}/{len(reg_df)}",
         "stale_bar_max_abs_delta_ic": round(float(sens_df["delta_ic"].abs().max()), 5),
+        "stale_bar_worst_model": str(worst_sens["model"]),
+        "stale_bar_worst_horizon": int(worst_sens["horizon"]),
         "max_o2o_diff_pp": round(max_o2o_diff, 2),
         "dsr_full_pool_n": n_full_pool,
         "dsr_ir_std_ann": round(float(np.sqrt(ir_var_d * TRADING_DAYS)), 3),
@@ -858,6 +997,8 @@ def main():
         "dsr_uni96_expected_max_ir_24": round(expected_max_sr(24, ir_var_d_uni) * np.sqrt(TRADING_DAYS), 3),
         "dsr_uni96_expected_max_ir_96": round(expected_max_sr(n_uni_pool, ir_var_d_uni) * np.sqrt(TRADING_DAYS), 3),
         "max_dsr_full_N24": round(float(sa28["dsr_full_N24"].max()), 3),
+        "max_dsr_full_N124": round(float(sa28["dsr_full_N124"].max()), 3),
+        "max_dsr_full_Npool": round(float(sa28["dsr_full_Npool"].max()), 3),
         "max_dsr_t20_N24": round(float(sa28["dsr_t20_N24"].max()), 3),
         "max_dsr_t20_Npool": round(float(sa28["dsr_t20_Npool"].max()), 3),
         "max_dsr_t20_N124": round(float(sa28["dsr_t20_N124"].max()), 3),

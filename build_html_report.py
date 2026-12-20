@@ -73,7 +73,7 @@ def main():
             figures_dir,
             "fig7_equity_curves.png",
             "Track B Equity Curves",
-            "Figure 4 (Track B): Net equity curves (1-day horizon, 28 bps RT) across 6 walk-forward splits.",
+            "Figure 4 (Track B): Net equity curves (1-day horizon, 28 bps RT) across 6 walk-forward splits (B&amp;H ≈ Naive).",
         )
         + fig_block(
             figures_dir,
@@ -85,14 +85,14 @@ def main():
 
     shap_row = (
         '<div class="figure-row">'
-        + fig_block(figures_dir, "fig4_shap_importance_1d.png", "SHAP 1d", "Figure 6a: Reproducible 75-feature Fixed-150 SHAP Top 20 (1-day).")
-        + fig_block(figures_dir, "fig5_shap_importance_5d.png", "SHAP 5d", "Figure 6b: Reproducible 75-feature Fixed-150 SHAP Top 20 (5-day).")
+        + fig_block(figures_dir, "fig4_shap_importance_1d.png", "SHAP 1d", "Figure 6a: Reproducible 75-feature Fixed-150 SHAP Top 20 (1-day, raw direction).")
+        + fig_block(figures_dir, "fig5_shap_importance_5d.png", "SHAP 5d", "Figure 6b: Reproducible 75-feature Fixed-150 SHAP Top 20 (5-day, raw direction).")
         + "</div>"
         + fig_block(
             figures_dir,
             "fig6_feature_stability.png",
             "Feature Stability",
-            "Figure 7: 75-feature Fixed-150 SHAP ranking stability (Spearman r) across retraining splits.",
+            "Figure 7: 75-feature Fixed-150 SHAP ranking stability (raw direction, Spearman r &amp; tie-corrected Kendall's W) across retraining splits.",
         )
     )
     html_body = inject_after_heading(html_body, "6. Reproducible Feature Importance (SHAP, 75 Features, Fixed 150 Trees)", shap_row)
@@ -105,7 +105,7 @@ def main():
             figures_dir,
             "v2_fig1_cs_ic_comparison.png",
             "v2 CS-IC Comparison",
-            "v2 Figure 1: Pooled daily cross-sectional Spearman IC with Newey–West HAC 95% CIs across all 24 base models; * denotes BH-FDR q &lt; 0.05 across all 96 tests (20/96 pass: 18 at 1d, 1 at 10d, 1 at 20d).",
+            "v2 Figure 1: Pooled daily cross-sectional Spearman IC with Newey–West HAC 95% CIs across all 24 base models; * = BH-FDR q &lt; 0.05 (96 tests), † = partial early-stop collapse.",
         )
         + fig_block(
             figures_dir,
@@ -123,7 +123,7 @@ def main():
             figures_dir,
             "v2_fig4_acc_cs_vs_raw.png",
             "v2 Base Rate Skew",
-            "v2 Figure 4: Structural target skew (raw UP &gt; 0% vs beat-CS-mean) and 20-day acc_raw vs acc_cs side-by-side.",
+            "v2 Figure 4: OOS (2020–2025 H1) structural target skew (raw UP &gt; 0% vs beat-CS-mean) and 20-day acc_raw vs acc_cs side-by-side (NB05 local).",
         ),
     )
 
@@ -134,19 +134,19 @@ def main():
             figures_dir,
             "v2_fig5_equity_curves_v2.png",
             "v2 Equity Curves",
-            "v2 Figure 5: Daily MTM equity curves at 28 bps RT (rf = 6%), aligned to 2020-01-01 to 2025-06-13, showing EW-15 TR, EW-15 PR (ex-dividends), and ^NSEI PR.",
+            "v2 Figure 5: Daily MTM equity curves at 28 bps RT (rf = 6%), aligned to h=10 window (2020-01-01 to 2025-06-13, n=1,350), showing EW-15 TR, EW-15 PR (ex-dividends), and ^NSEI PR.",
         )
         + fig_block(
             figures_dir,
             "v2_fig6_strategy_risk_return.png",
             "v2 Risk-Return Frontier",
-            "v2 Figure 6: Tie-fair post-cost risk–return frontier across NB04+05+06 models (28 bps RT, one-way turnover) and controlled fixed-model turnover test.",
+            "v2 Figure 6: Tie-fair post-cost risk–return frontier across NB04+05+06 models (incl. EW-15 + VolTg 0 bps / 6% cash control) and controlled fixed-model turnover test.",
         ),
     )
 
     html_body = inject_after_heading(
         html_body,
-        "9. Regime, Horizon &amp; Decoupled 4-Protocol RQ4 Leakage Ablation",
+        "9. Regime, Horizon &amp; Decoupled 5-Protocol RQ4 Leakage Ablation",
         fig_block(
             figures_dir,
             "v2_fig7_regime_analysis.png",
@@ -157,7 +157,7 @@ def main():
             figures_dir,
             "v2_fig8_rq4_leakage_ablation.png",
             "RQ4 Leakage Ablation",
-            "v2 Figure 8: Decoupled 4-protocol RQ4 leakage ablation (mean ± 1 SD across folds/splits) for ROC-AUC and CS-IC across 1d–20d.",
+            "v2 Figure 8: Decoupled 5-protocol RQ4 leakage ablation (incl. Random 5-Fold matched strictly to 2020–2025 H1 OOS) for ROC-AUC and CS-IC across 1d–20d.",
         ),
     )
 

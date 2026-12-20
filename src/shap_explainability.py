@@ -88,14 +88,22 @@ def spearman_r(a, b):
     return stats.spearmanr(a, b).correlation
 
 
-def kendalls_w(rank_matrix):
+def kendalls_w(values_matrix):
+    """Tie-corrected Kendall's W using average ranks (descending importance)."""
     from scipy import stats
+    mat = np.asarray(values_matrix, dtype=np.float64)
+    rank_matrix = np.array([stats.rankdata(-row, method="average") for row in mat])
     m, n = rank_matrix.shape
-    S    = np.sum((rank_matrix.sum(axis=0) - m * (n + 1) / 2) ** 2)
-    W    = 12 * S / (m ** 2 * (n ** 3 - n))
+    t_sum = 0.0
+    for row in rank_matrix:
+        _, counts = np.unique(row, return_counts=True)
+        t_sum += float(np.sum(counts ** 3 - counts))
+    S = float(np.sum((rank_matrix.sum(axis=0) - m * (n + 1) / 2.0) ** 2))
+    denom = m ** 2 * (n ** 3 - n) - m * t_sum
+    W = (12.0 * S / denom) if denom > 0 else 0.0
     chi2 = m * (n - 1) * W
-    p    = 1 - stats.chi2.cdf(chi2, df=n - 1)
-    return round(W, 4), round(chi2, 4), round(p, 4)
+    p = 1.0 - stats.chi2.cdf(chi2, df=n - 1)
+    return round(float(W), 4), round(float(chi2), 4), round(float(p), 4)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -147,10 +155,12 @@ def main():
 
     REGIME_NAMES = {0: "Low", 1: "Medium", 2: "High"}
 
-    imp_by_split       = []   # early-stopped XGB importance per split × horizon
-    imp_by_split_fixed = []   # fixed-150-tree sensitivity (prevents early-stop collapse)
+    imp_by_split       = []   # early-stopped XGB (raw direction) importance per split × horizon
+    imp_by_split_fixed = []   # fixed-150-tree (raw direction) sensitivity (prevents early-stop collapse)
+    imp_by_split_cs    = []   # fixed-150-tree (CS excess direction: fwd_cs_label_{h}d)
     diag_rows          = []   # tree count, nonzero features, total mass per split
-    regime_imp         = []   # importance per split × horizon × regime (from fixed-150)
+    regime_imp         = []   # importance per split × horizon × regime (raw FX150)
+    regime_imp_cs      = []   # importance per split × horizon × regime (CS FX150)
 
     total   = len(splits_cfg) * len(horizons)
     combo   = 0
@@ -221,7 +231,7 @@ def main():
             imp_row.update(dict(zip(feature_cols, mean_abs.tolist())))
             imp_by_split.append(imp_row)
 
-            # (B) Fixed conservative 150-tree XGBoost on full purged train (no early-stop collapse)
+            # (B) Fixed conservative 150-tree XGBoost on full purged train (raw direction)
             fixed_params = dict(xgb_params)
             fixed_params["n_estimators"] = 150
             fixed_params["max_depth"] = 3
@@ -236,6 +246,18 @@ def main():
             imp_fx_row.update(dict(zip(feature_cols, mean_abs_fx.tolist())))
             imp_by_split_fixed.append(imp_fx_row)
 
+            # (C) Fixed conservative 150-tree XGBoost on cross-sectional excess target (fwd_cs_label_{h}d)
+            cs_target_col = f"fwd_cs_label_{horizon}d"
+            cs_valid_tr = df_train[cs_target_col].notna().values
+            y_train_cs = df_train.loc[cs_valid_tr, cs_target_col].values.astype(int)
+            model_cs = XGBClassifier(**fixed_params)
+            model_cs.fit(X_train_sc[cs_valid_tr], y_train_cs, verbose=False)
+            shap_cs     = shap.TreeExplainer(model_cs).shap_values(X_test_sc)
+            mean_abs_cs = np.abs(shap_cs).mean(axis=0)
+            imp_cs_row  = {"split": label, "horizon": horizon}
+            imp_cs_row.update(dict(zip(feature_cols, mean_abs_cs.tolist())))
+            imp_by_split_cs.append(imp_cs_row)
+
             diag_rows.append({
                 "split": label, "horizon": horizon,
                 "es_n_trees": best_iter,
@@ -244,9 +266,12 @@ def main():
                 "fx150_n_trees": 150,
                 "fx150_nonzero_feats": int((mean_abs_fx > 0).sum()),
                 "fx150_total_mass": round(float(mean_abs_fx.sum()), 5),
+                "cs150_n_trees": 150,
+                "cs150_nonzero_feats": int((mean_abs_cs > 0).sum()),
+                "cs150_total_mass": round(float(mean_abs_cs.sum()), 5),
             })
 
-            # Per-regime importance from un-collapsed fixed-150 model
+            # Per-regime importance from un-collapsed fixed-150 models (raw & CS)
             if regime_col in df_test.columns:
                 for rid, rname in REGIME_NAMES.items():
                     rmask = df_test[regime_col].values == rid
@@ -260,11 +285,21 @@ def main():
                     reg_row.update(dict(zip(feature_cols, reg_shap.tolist())))
                     regime_imp.append(reg_row)
 
+                    reg_shap_cs = np.abs(shap_cs[rmask]).mean(axis=0)
+                    reg_row_cs = {
+                        "split": label, "horizon": horizon,
+                        "regime": rname, "n": int(rmask.sum()),
+                    }
+                    reg_row_cs.update(dict(zip(feature_cols, reg_shap_cs.tolist())))
+                    regime_imp_cs.append(reg_row_cs)
+
             top5_idx = mean_abs_fx.argsort()[::-1][:5]
             top5     = [(feature_cols[i], round(float(mean_abs_fx[i]), 5)) for i in top5_idx]
-            logger.info("  ES trees=%d (nz=%d, mass=%.4f) | FX150 (nz=%d, mass=%.4f) | Top-5 FX150: %s (%ds)",
-                        best_iter, int((mean_abs > 0).sum()), float(mean_abs.sum()),
-                        int((mean_abs_fx > 0).sum()), float(mean_abs_fx.sum()), top5, int(time.time() - t0))
+            top5_cs  = [(feature_cols[i], round(float(mean_abs_cs[i]), 5)) for i in mean_abs_cs.argsort()[::-1][:5]]
+            logger.info("  ES trees=%d (nz=%d) | FX150 (nz=%d) Top5=%s | CS150 (nz=%d) Top5=%s (%ds)",
+                        best_iter, int((mean_abs > 0).sum()),
+                        int((mean_abs_fx > 0).sum()), top5[:3],
+                        int((mean_abs_cs > 0).sum()), top5_cs[:3], int(time.time() - t0))
 
     # ── Stability analysis ─────────────────────────────────────────────────
     logger.info("=" * 60)
@@ -288,9 +323,8 @@ def main():
                     corr_vals.append(r)
                     stab_rows.append({"horizon": horizon, "split_a": sp_list[i], "split_b": sp_list[j], "spearman_r": round(float(r), 4)})
             mean_corr = float(np.nanmean(corr_vals)) if corr_vals else np.nan
-            rank_matrix = np.array([(-row).argsort().argsort() for row in mat])
-            W, chi2, p = kendalls_w(rank_matrix)
-            logger.info("  [%s] h=%dd mean_r=%.4f  Kendall's W=%.4f (p=%.4f)", tag, horizon, mean_corr, W, p)
+            W, chi2, p = kendalls_w(mat)
+            logger.info("  [%s] h=%dd mean_r=%.4f  Kendall's W=%.4f (tie-corr, p=%.4f)", tag, horizon, mean_corr, W, p)
             stab_rows.append({"horizon": horizon, "split_a": "ALL", "split_b": "ALL", "spearman_r": round(mean_corr, 4), "kendalls_W": W, "chi2": chi2, "p_value": p})
             for rank, (feat, val) in enumerate(mean_imp.items(), 1):
                 row_d = {"feature": feat, "horizon": horizon, "mean_abs_shap": round(float(val), 6), "global_rank": rank}
@@ -302,37 +336,48 @@ def main():
 
     imp_df       = pd.DataFrame(imp_by_split)
     imp_fx_df    = pd.DataFrame(imp_by_split_fixed)
+    imp_cs_df    = pd.DataFrame(imp_by_split_cs)
     diag_df      = pd.DataFrame(diag_rows)
     regime_df    = pd.DataFrame(regime_imp)
+    regime_cs_df = pd.DataFrame(regime_imp_cs)
 
     # Primary outputs use un-collapsed fixed-150-tree XGBoost on exact 75-feature set;
-    # early-stopped outputs saved alongside for full transparency on tree collapse!
-    stab_fx_df, feat_rank_fx_df = summarize_imp(imp_fx_df, "FX150")
-    stab_es_df, feat_rank_es_df = summarize_imp(imp_df, "ES")
+    # CS-excess target SHAP & early-stopped outputs saved alongside for full transparency!
+    stab_fx_df, feat_rank_fx_df = summarize_imp(imp_fx_df, "FX150_RAW")
+    stab_cs_df, feat_rank_cs_df = summarize_imp(imp_cs_df, "FX150_CS")
+    stab_es_df, feat_rank_es_df = summarize_imp(imp_df, "ES_RAW")
 
-    # Cross-regime Spearman correlations (FX150, un-collapsed)
-    regime_corrs = {}
-    for h in horizons:
-        hr = regime_df[regime_df["horizon"] == h]
-        rc_h = {}
-        for r1_name in ["Low", "Medium", "High"]:
-            for r2_name in ["Low", "Medium", "High"]:
-                if r1_name >= r2_name:
-                    continue
-                v1 = hr[hr["regime"] == r1_name][feature_cols].mean()
-                v2 = hr[hr["regime"] == r2_name][feature_cols].mean()
-                if len(v1) > 0 and len(v2) > 0:
-                    rc_h[f"{r1_name}_vs_{r2_name}"] = round(float(spearman_r(v1.values, v2.values)), 4)
-        regime_corrs[f"{h}d"] = rc_h
+    def _compute_regime_corrs(rdf: pd.DataFrame) -> dict:
+        out = {}
+        for h in horizons:
+            hr = rdf[rdf["horizon"] == h]
+            rc_h = {}
+            for r1_name in ["Low", "Medium", "High"]:
+                for r2_name in ["Low", "Medium", "High"]:
+                    if r1_name >= r2_name:
+                        continue
+                    v1 = hr[hr["regime"] == r1_name][feature_cols].mean()
+                    v2 = hr[hr["regime"] == r2_name][feature_cols].mean()
+                    if len(v1) > 0 and len(v2) > 0:
+                        rc_h[f"{r1_name}_vs_{r2_name}"] = round(float(spearman_r(v1.values, v2.values)), 4)
+            out[f"{h}d"] = rc_h
+        return out
+
+    regime_corrs = _compute_regime_corrs(regime_df)
+    regime_corrs_cs = _compute_regime_corrs(regime_cs_df)
 
     # Save outputs
     paths = {
         "shap_importance_by_split.csv":      imp_fx_df,
+        "shap_importance_by_split_cs.csv":   imp_cs_df,
         "shap_importance_by_split_es.csv":   imp_df,
         "shap_importance_by_regime.csv":     regime_df,
+        "shap_importance_by_regime_cs.csv":  regime_cs_df,
         "shap_stability.csv":                stab_fx_df,
+        "shap_stability_cs.csv":             stab_cs_df,
         "shap_stability_es.csv":             stab_es_df,
         "feature_rankings.csv":              feat_rank_fx_df,
+        "feature_rankings_cs.csv":           feat_rank_cs_df,
         "feature_rankings_es.csv":           feat_rank_es_df,
         "shap_diagnostics.csv":              diag_df,
     }
@@ -348,19 +393,33 @@ def main():
     summary = {
         "n_features": len(feature_cols),
         "primary_model": "XGBClassifier_fixed150_depth3_lr0.03_regL5_mcw80_median_imputed",
+        "kendalls_W_method": "tie_corrected_average_ranks",
         "top5_features_1d": feat_rank_fx_df[feat_rank_fx_df["horizon"] == 1].head(5)[["feature", "mean_abs_shap"]].to_dict(orient="records"),
         "top5_features_5d": feat_rank_fx_df[feat_rank_fx_df["horizon"] == 5].head(5)[["feature", "mean_abs_shap"]].to_dict(orient="records"),
         "stability_spearman_1d": float(_get_all(stab_fx_df, 1)["spearman_r"]) if _get_all(stab_fx_df, 1) is not None else None,
         "stability_spearman_5d": float(_get_all(stab_fx_df, 5)["spearman_r"]) if _get_all(stab_fx_df, 5) is not None else None,
         "kendalls_W_1d": float(_get_all(stab_fx_df, 1)["kendalls_W"]) if _get_all(stab_fx_df, 1) is not None else None,
         "kendalls_W_5d": float(_get_all(stab_fx_df, 5)["kendalls_W"]) if _get_all(stab_fx_df, 5) is not None else None,
+        "kendalls_W_10d": float(_get_all(stab_fx_df, 10)["kendalls_W"]) if _get_all(stab_fx_df, 10) is not None else None,
+        "kendalls_W_20d": float(_get_all(stab_fx_df, 20)["kendalls_W"]) if _get_all(stab_fx_df, 20) is not None else None,
         "es_kendalls_W_1d": float(_get_all(stab_es_df, 1)["kendalls_W"]) if _get_all(stab_es_df, 1) is not None else None,
         "es_kendalls_W_5d": float(_get_all(stab_es_df, 5)["kendalls_W"]) if _get_all(stab_es_df, 5) is not None else None,
+        "es_kendalls_W_10d": float(_get_all(stab_es_df, 10)["kendalls_W"]) if _get_all(stab_es_df, 10) is not None else None,
+        "es_kendalls_W_20d": float(_get_all(stab_es_df, 20)["kendalls_W"]) if _get_all(stab_es_df, 20) is not None else None,
         "es_stability_spearman_1d": float(_get_all(stab_es_df, 1)["spearman_r"]) if _get_all(stab_es_df, 1) is not None else None,
         "es_stability_spearman_5d": float(_get_all(stab_es_df, 5)["spearman_r"]) if _get_all(stab_es_df, 5) is not None else None,
         "es_max_split_mass_share_5d": round(float(diag_df[diag_df["horizon"] == 5]["es_total_mass"].max() / max(diag_df[diag_df["horizon"] == 5]["es_total_mass"].sum(), 1e-12)), 3),
         "fx150_max_split_mass_share_5d": round(float(diag_df[diag_df["horizon"] == 5]["fx150_total_mass"].max() / max(diag_df[diag_df["horizon"] == 5]["fx150_total_mass"].sum(), 1e-12)), 3),
         "regime_spearman": regime_corrs,
+        "cs_top5_features_1d": feat_rank_cs_df[feat_rank_cs_df["horizon"] == 1].head(5)[["feature", "mean_abs_shap"]].to_dict(orient="records"),
+        "cs_top5_features_5d": feat_rank_cs_df[feat_rank_cs_df["horizon"] == 5].head(5)[["feature", "mean_abs_shap"]].to_dict(orient="records"),
+        "cs_stability_spearman_1d": float(_get_all(stab_cs_df, 1)["spearman_r"]) if _get_all(stab_cs_df, 1) is not None else None,
+        "cs_stability_spearman_5d": float(_get_all(stab_cs_df, 5)["spearman_r"]) if _get_all(stab_cs_df, 5) is not None else None,
+        "cs_kendalls_W_1d": float(_get_all(stab_cs_df, 1)["kendalls_W"]) if _get_all(stab_cs_df, 1) is not None else None,
+        "cs_kendalls_W_5d": float(_get_all(stab_cs_df, 5)["kendalls_W"]) if _get_all(stab_cs_df, 5) is not None else None,
+        "cs_kendalls_W_10d": float(_get_all(stab_cs_df, 10)["kendalls_W"]) if _get_all(stab_cs_df, 10) is not None else None,
+        "cs_kendalls_W_20d": float(_get_all(stab_cs_df, 20)["kendalls_W"]) if _get_all(stab_cs_df, 20) is not None else None,
+        "cs_regime_spearman": regime_corrs_cs,
     }
     with open(RESULTS_DIR / "explainability_summary.json", "w") as f:
         json.dump(summary, f, indent=2)

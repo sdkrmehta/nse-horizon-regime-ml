@@ -37,8 +37,11 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "data/processed/features_targets.csv"
 TABLES_DIR = ROOT / "results/tables"
 NB04_PREDS = ROOT / "artifacts/upgraded_models/notebook-4/predictions_all_splits (1).csv"
-NB05_DIR = ROOT / "artifacts/upgraded_models/notebook-5/upgraded_tabular_models_artifacts"
+_NB05_LOCAL_DIR = ROOT / "artifacts/upgraded_models"
+_NB05_KAGGLE_DIR = ROOT / "artifacts/upgraded_models/notebook-5/upgraded_tabular_models_artifacts"
+NB05_DIR = _NB05_LOCAL_DIR if (_NB05_LOCAL_DIR / "predictions_all_splits.csv").is_file() else _NB05_KAGGLE_DIR
 NB05_PREDS = NB05_DIR / "predictions_all_splits.csv"
+NB05_RESULTS = NB05_DIR / "results_all_splits.csv"
 NB05_STRAT = ROOT / "artifacts/upgraded_models/strategy_grid.csv"
 NB06_DIR = ROOT / "artifacts/upgraded_models/notebook-6"
 MEGA_DIR = ROOT / "artifacts/upgraded_models/mega_ensemble"
@@ -144,8 +147,8 @@ def fig1_cs_ic_comparison():
     fdr_str = ", ".join(f"{k}d:{v}" for k, v in sorted(fdr_by_h.items()))
     fig.suptitle(
         "Cross-Sectional Spearman Rank IC With Newey–West HAC 95% CIs (All 24 Base Models, 2020–2025 H1)\n"
-        f"* denotes BH-FDR q < 0.05 across all 96 base model × horizon tests ({n_fdr_tot}/96 pass — {fdr_str})",
-        fontsize=13.0, fontweight="bold", y=0.995,
+        f"* = BH-FDR q < 0.05 across all 96 tests ({n_fdr_tot}/96 pass — {fdr_str})  |  † = partial early-stop collapse (see v2_collapse_diagnostics.csv)",
+        fontsize=12.4, fontweight="bold", y=0.995,
     )
 
     for ax, h in zip(axes.flat, [1, 5, 10, 20]):
@@ -153,17 +156,22 @@ def fig1_cs_ic_comparison():
         colors = [FAMILY_COLORS[model_family(m)] for m in dh["model"]]
         y = np.arange(len(dh))
         err = 1.96 * dh["nw_se"].values
-        ax.barh(y, dh["cs_ic_all"], xerr=err, color=colors, edgecolor="#444444", linewidth=0.4,
-                height=0.72, alpha=0.90, error_kw=dict(ecolor="#333333", lw=0.8, capsize=2))
+        bars = ax.barh(y, dh["cs_ic_all"], xerr=err, color=colors, edgecolor="#444444", linewidth=0.4,
+                       height=0.72, alpha=0.90, error_kw=dict(ecolor="#333333", lw=0.8, capsize=2))
+        has_coll = "n_const_days" in dh.columns
+        for bar, (_, row) in zip(bars, dh.iterrows()):
+            if has_coll and int(row["n_const_days"]) > 0:
+                bar.set_hatch("//")
         ax.axvline(0.0, color="#111111", linewidth=1.0)
         x_min = min(float((dh["cs_ic_all"] - err).min()), -0.015) - 0.008
-        x_max = max(float((dh["cs_ic_all"] + err).max()), 0.045) + 0.024
+        x_max = max(float((dh["cs_ic_all"] + err).max()), 0.045) + 0.028
         ax.set_xlim(x_min, x_max)
         for yi, (_, row) in enumerate(dh.iterrows()):
             val = row["cs_ic_all"]
             star = "*" if bool(row["pass_bh_05"]) else ""
+            dagger = "†" if (has_coll and int(row["n_const_days"]) > 0) else ""
             hi = val + 1.96 * row["nw_se"]
-            ax.text(hi + 0.002, yi, f"{val:+.4f}{star} ({row['splits_pos']})",
+            ax.text(hi + 0.002, yi, f"{val:+.4f}{star}{dagger} ({row['splits_pos']})",
                     va="center", ha="left", fontsize=7.0, color="#222222")
         n_fdr = int(dh["pass_bh_05"].sum())
         best = dh.iloc[-1]
@@ -287,16 +295,17 @@ def fig3_cross_family_corr():
 
 
 def fig4_acc_cs_vs_raw():
-    n5 = pd.read_csv(NB05_DIR / "results_all_splits.csv")
+    logger.info("fig4 reading NB05 results from: %s", NB05_RESULTS)
+    n5 = pd.read_csv(NB05_RESULTS)
     n6 = pd.read_csv(NB06_DIR / "results_all_splits.csv")
     df = pd.read_csv(DATA_PATH, parse_dates=["Date"])
-    stk = df[df["Ticker"] != "^NSEI"]
+    stk = df[(df["Ticker"] != "^NSEI") & (df["Date"] >= pd.Timestamp("2020-01-01"))]
     horizons = [1, 5, 10, 20]
     raw_up = [stk[f"fwd_label_{h}d"].mean() for h in horizons]
     cs_up = [stk[f"fwd_cs_label_{h}d"].mean() for h in horizons]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.4, 5.7))
-    fig.suptitle("Why Raw Accuracy Looks Low for Cross-Sectional (_CS) Models", fontsize=13.5, fontweight="bold")
+    fig.suptitle("Why Raw Accuracy Looks Low for Cross-Sectional (_CS) Models (OOS 2020–2025 H1, NB05 Local)", fontsize=12.8, fontweight="bold")
 
     x = np.arange(len(horizons))
     w = 0.34
@@ -311,7 +320,7 @@ def fig4_acc_cs_vs_raw():
     ax1.set_xticklabels([f"{h}d" for h in horizons])
     ax1.set_ylim(42, 62)
     ax1.set_ylabel("Positive Class Rate (%)")
-    ax1.set_title("Structural Skew: Market Drift vs Skewed Mean")
+    ax1.set_title("OOS 2020–2025 H1 Structural Skew: Drift vs Mean")
     ax1.legend(fontsize=8.2, frameon=True, loc="upper left")
 
     show_models = [
@@ -430,8 +439,8 @@ def fig5_equity_curves_v2():
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14.2, 9.1), sharex=True, gridspec_kw={"height_ratios": [2.25, 1.0]})
     fig.suptitle(
         "Post-Cost Daily MTM Equity Curves & Drawdowns (Corrected NSE Delivery RT = 28 bps, rf = 6%)\n"
-        "Aligned to 2020-01-01 to 2025-06-13; EW-15 PR (Close) separates dividends from price gap vs ^NSEI PR",
-        fontsize=12.2, fontweight="bold",
+        f"Aligned to h=10 window ({idx.min().date()} to {idx.max().date()}, n={len(idx)}; slightly lower benchmarks than h=1 1,359d tables)",
+        fontsize=11.8, fontweight="bold",
     )
     holdout_start = pd.Timestamp("2025-01-01")
     for ax in (ax1, ax2):
@@ -476,6 +485,7 @@ def fig6_strategy_risk_return():
     ew_row = sa[sa["strategy"] == "BENCH_EW15_AdjClose_TR"].iloc[0]
     ew_pr_row = sa[sa["strategy"] == "BENCH_EW15_Close_PR"].iloc[0]
     ns_row = sa[sa["strategy"] == "BENCH_NSEI_Nifty50_PR"].iloc[0]
+    ew_vt_rows = sa[sa["strategy"] == "BENCH_EW15_VolTg6_TR"]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.0, 6.2))
     fig.suptitle(
@@ -498,6 +508,10 @@ def fig6_strategy_risk_return():
 
     ax1.scatter([-ew_row["max_dd_pct"]], [ew_row["cagr_pct"]], c="#111111", marker="*", s=240, zorder=6,
                 label=f"EW-15 TR ({ew_row['cagr_pct']:.1f}%, Sh6 {ew_row['sharpe_rf6']:.2f})")
+    if not ew_vt_rows.empty:
+        ew_vt_row = ew_vt_rows.iloc[0]
+        ax1.scatter([-ew_vt_row["max_dd_pct"]], [ew_vt_row["cagr_pct"]], c="#17becf", marker="v", s=135, edgecolors="#111111", lw=0.8, zorder=6,
+                    label=f"EW-15 + VolTg (0 bps, 6% cash: {ew_vt_row['cagr_pct']:.1f}%, DD {ew_vt_row['max_dd_pct']:.1f}%)")
     ax1.scatter([-ew_pr_row["max_dd_pct"]], [ew_pr_row["cagr_pct"]], c="#555555", marker="P", s=110, zorder=6,
                 label=f"EW-15 PR ({ew_pr_row['cagr_pct']:.1f}%, ex-div)")
     ax1.scatter([-ns_row["max_dd_pct"]], [ns_row["cagr_pct"]], c="#d62728", marker="D", s=100, zorder=6,
@@ -513,8 +527,9 @@ def fig6_strategy_risk_return():
                      bbox=dict(facecolor="white", edgecolor="#cccccc", boxstyle="round,pad=0.22", alpha=0.92),
                      arrowprops=dict(arrowstyle="-", color="#555555", lw=0.7))
 
-    ax1.set_xlim(min(pts_x + [-ew_row["max_dd_pct"], -ns_row["max_dd_pct"]]) - 2.0,
-                 max(pts_x + [-ew_row["max_dd_pct"], -ns_row["max_dd_pct"]]) + 2.5)
+    extra_dd = [-ew_vt_rows.iloc[0]["max_dd_pct"]] if not ew_vt_rows.empty else []
+    ax1.set_xlim(min(pts_x + [-ew_row["max_dd_pct"], -ns_row["max_dd_pct"]] + extra_dd) - 2.0,
+                 max(pts_x + [-ew_row["max_dd_pct"], -ns_row["max_dd_pct"]] + extra_dd) + 2.5)
     ax1.set_ylim(min(pts_y + [ns_row["cagr_pct"]]) - 1.5, max(pts_y + [ew_row["cagr_pct"]]) + 2.2)
     ax1.set_xlabel("Max Drawdown Magnitude (%)  ← Better")
     ax1.set_ylabel("Net CAGR (%)  → Better")
@@ -614,16 +629,28 @@ def fig8_rq4_leakage_ablation():
         logger.warning("Missing %s — skipping v2_fig8", p)
         return
     df = pd.read_csv(p)
-    protos = ["Random_5Fold_CV", "Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler", "Purged_Embargo_WF"]
-    plbls = ["Random 5-Fold CV\n(Shuffled + Scaler Leak)", "Unpurged WF\n(No Purge + Scaler Leak)", "Unpurged WF\n(Train-Only Scaler)", "Purged+Embargo WF\n(Clean)"]
-    pcols = ["#d62728", "#ff7f0e", "#1f77b4", "#2ca02c"]
+    protos = [
+        "Random_5Fold_CV",
+        "Random_5Fold_Matched_OOS",
+        "Unpurged_WF_ScalerLeak",
+        "Unpurged_WF_CleanScaler",
+        "Purged_Embargo_WF",
+    ]
+    plbls = [
+        "Random 5-Fold\n(2015–2025, Leak)",
+        "Random 5-Fold\n(2020–2025 H1, Leak)",
+        "Unpurged WF\n(Scaler Leak)",
+        "Unpurged WF\n(Train-Only Scaler)",
+        "Purged+Embargo WF\n(Clean)",
+    ]
+    pcols = ["#d62728", "#9467bd", "#ff7f0e", "#1f77b4", "#2ca02c"]
     horizons = [1, 5, 10, 20]
     x = np.arange(len(horizons))
-    bw = 0.20
+    bw = 0.16
 
-    fig, axes = plt.subplots(2, 3, figsize=(16.0, 9.0), sharey="row")
+    fig, axes = plt.subplots(2, 3, figsize=(16.5, 9.1), sharey="row")
     fig.suptitle(
-        "RQ4 Decoupled Leakage Ablation: Mean ± 1 SD Across Folds/Splits (75 Features, Fixed Trees)\n"
+        "RQ4 5-Protocol Decoupled Leakage Ablation: Mean ± 1 SD Across Folds/Splits (75 Features, Fixed Trees)\n"
         "Top row: ROC-AUC (raw direction)  |  Bottom row: Daily Cross-Sectional Spearman IC",
         fontsize=12.6, fontweight="bold",
     )
@@ -635,9 +662,12 @@ def fig8_rq4_leakage_ablation():
             ax = axes[row_i, col_i]
             dm = df[df["model"] == mdl]
             for idx_p, (pr, pl, pc) in enumerate(zip(protos, plbls, pcols)):
-                vals = [float(dm[(dm["horizon"] == h) & (dm["protocol"] == pr)][metric].iloc[0]) for h in horizons]
-                errs = [float(dm[(dm["horizon"] == h) & (dm["protocol"] == pr)][std_col].iloc[0]) for h in horizons]
-                ax.bar(x + (idx_p - 1.5) * bw, vals, width=bw, yerr=errs, capsize=2.0,
+                sub_p = dm[dm["protocol"] == pr]
+                if sub_p.empty:
+                    continue
+                vals = [float(sub_p[sub_p["horizon"] == h][metric].iloc[0]) for h in horizons]
+                errs = [float(sub_p[sub_p["horizon"] == h][std_col].iloc[0]) for h in horizons]
+                ax.bar(x + (idx_p - 2.0) * bw, vals, width=bw, yerr=errs, capsize=1.8,
                        label=pl if row_i == 0 else None, color=pc, edgecolor="#333333", lw=0.4,
                        error_kw=dict(ecolor="#333333", lw=0.7))
             ax.axhline(hline, color="#111111", ls="--", lw=0.9)
@@ -654,7 +684,7 @@ def fig8_rq4_leakage_ablation():
     axes[1, 0].set_ylim(float((df["cs_ic"] - df["cs_ic_std"]).min()) - 0.02,
                         float((df["cs_ic"] + df["cs_ic_std"]).max()) + 0.03)
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=4, fontsize=8.4, frameon=True, bbox_to_anchor=(0.5, 0.005))
+    fig.legend(handles, labels, loc="lower center", ncol=5, fontsize=8.1, frameon=True, bbox_to_anchor=(0.5, 0.005))
 
     fig.tight_layout(rect=[0, 0.055, 1, 0.93])
     out = OUT_DIR / "v2_fig8_rq4_leakage_ablation.png"

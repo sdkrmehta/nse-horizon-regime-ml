@@ -50,18 +50,22 @@ def build_daily_arrays_1d(sub: pd.DataFrame):
                              values="fwd_return_1d", aggfunc="first")
     dates = sig_p.index.sort_values()
     prev_w = pd.Series(0.0, index=sig_p.columns)
-    gross_arr, turn_arr = [], []
+    gross_arr, turn_arr, valid_dates = [], [], []
     for date in dates:
+        # Skip trailing dates where all forward 1-day returns are NaN (prevents phantom 0% day)
+        if date not in ret_p.index or ret_p.loc[date].notna().sum() == 0:
+            continue
         sig  = sig_p.loc[date].astype(float)
         n    = sig.sum()
-        fwd  = ret_p.loc[date] if date in ret_p.index else pd.Series(0.0, index=sig.index)
+        fwd  = ret_p.loc[date]
         w    = (sig / n) if n > 0 else pd.Series(0.0, index=sig.index)
         gross= float((w * fwd.fillna(0)).sum()) if n > 0 else 0.0
         turn = float((w - prev_w).abs().sum())
         gross_arr.append(gross)
         turn_arr.append(turn)
+        valid_dates.append(date)
         prev_w = w
-    return dates, np.array(gross_arr), np.array(turn_arr)
+    return pd.DatetimeIndex(valid_dates), np.array(gross_arr), np.array(turn_arr)
 
 
 def build_period_arrays_5d(sub: pd.DataFrame):

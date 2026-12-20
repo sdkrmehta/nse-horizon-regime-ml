@@ -2,25 +2,30 @@
 rq4_leakage_ablation.py — Direct Decoupled Empirical Measurement of Leakage Impact (RQ4)
 Project: Horizon- and Regime-Specific ML for Stock Return Prediction (NSE)
 
-Directly compares FOUR validation protocols on identical data, features (75),
-and fixed-hyperparameter models (LogReg, RF, XGB_Cls; fixed 200 trees, NO
-early stopping or inner_tr split) across horizons [1, 5, 10, 20]:
-  1. Random_5Fold_CV          : Shuffled 5-fold CV (2015–2025, future mixing +
-                                overlapping labels + full-dataset imputer/scaler).
-  2. Unpurged_WF_ScalerLeak   : Expanding walk-forward (2020–2025 H1) with NO
-                                purge/embargo AND full train+test imputer/scaler.
-  3. Unpurged_WF_CleanScaler  : Expanding walk-forward with NO purge/embargo,
-                                train-only imputer/scaler (isolates pure purge/embargo).
-  4. Purged_Embargo_WF        : Strict h+1 unique-date purge + 5-day embargo;
-                                median imputer & StandardScaler fitted on train ONLY.
+  Directly compares FIVE validation protocols on identical features (75) and
+  fixed-hyperparameter models (LogReg, RF, XGB_Cls; fixed 200 trees, NO early
+  stopping or inner_tr split) across horizons [1, 5, 10, 20]:
+    1. Random_5Fold_CV          : Shuffled 5-fold CV (full 2015–2025, future
+                                  mixing + overlapping labels + full-sample scaler).
+    2. Random_5Fold_Matched_OOS : Shuffled 5-fold CV restricted strictly to the
+                                  2020–2025 H1 OOS period (removes date-range
+                                  confound vs walk-forward; keeps future mixing).
+    3. Unpurged_WF_ScalerLeak   : Expanding walk-forward (2020–2025 H1) with NO
+                                  purge/embargo AND full train+test imputer/scaler.
+    4. Unpurged_WF_CleanScaler  : Expanding walk-forward with NO purge/embargo,
+                                  train-only imputer/scaler (isolates pure purge/embargo).
+    5. Purged_Embargo_WF        : Strict h+1 unique-date purge + 5-day embargo;
+                                  median imputer & StandardScaler fitted on train ONLY.
 
-Saves:
-  - results/tables/rq4_leakage_ablation.csv         (summary means, SDs, paired p-values)
-  - results/tables/rq4_leakage_ablation_splits.csv  (raw per-fold / per-split metrics)
+  Saves:
+    - results/tables/rq4_leakage_ablation.csv         (summary means, SDs, paired p-values)
+    - results/tables/rq4_leakage_ablation_splits.csv  (raw per-fold / per-split metrics)
+    - results/tables/rq4_summary.json                 (unrounded aggregate stats across all 12 pairs)
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import warnings
 from pathlib import Path
@@ -46,11 +51,12 @@ FEAT_PATH = ROOT / "data/processed/feature_list.txt"
 CFG_PATH = ROOT / "configs/experiment.yaml"
 OUT_CSV = ROOT / "results/tables/rq4_leakage_ablation.csv"
 OUT_SPLITS_CSV = ROOT / "results/tables/rq4_leakage_ablation_splits.csv"
+OUT_SUMMARY_JSON = ROOT / "results/tables/rq4_summary.json"
 
 SEED = 42
 EMBARGO_DAYS = 5
 WF_PROTOCOLS = ["Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler", "Purged_Embargo_WF"]
-ALL_PROTOCOLS = ["Random_5Fold_CV"] + WF_PROTOCOLS
+ALL_PROTOCOLS = ["Random_5Fold_CV", "Random_5Fold_Matched_OOS"] + WF_PROTOCOLS
 
 
 def impute_and_scale(X_tr_raw: np.ndarray, X_te_raw: np.ndarray, fit_on_all: bool = False):
@@ -143,13 +149,25 @@ def main():
         d_all = sub["Date"].values
         ret_all = sub[r_col].values
 
-        # Protocol 1: Shuffled 5-Fold CV
+        # Protocol 1: Shuffled 5-Fold CV (full 2015–2025 sample)
         kf = KFold(n_splits=5, shuffle=True, random_state=SEED)
         for m_name, m_fn in model_fns.items():
             for fold_idx, (tr_i, te_i) in enumerate(kf.split(X_all), 1):
                 X_tr, X_te = impute_and_scale(X_all[tr_i], X_all[te_i], fit_on_all=True)
                 met = eval_fold(m_fn, X_tr, y_all[tr_i], X_te, y_all[te_i], d_all[te_i], ret_all[te_i])
                 split_rows.append({"horizon": h, "model": m_name, "protocol": "Random_5Fold_CV", "fold": f"fold_{fold_idx}", **met})
+
+        # Protocol 2: Shuffled 5-Fold CV matched strictly to 2020–2025 H1 OOS period
+        oos_mask = (sub["Date"] >= pd.Timestamp("2020-01-01")).values
+        X_oos = X_all[oos_mask]
+        y_oos = y_all[oos_mask]
+        d_oos = d_all[oos_mask]
+        ret_oos = ret_all[oos_mask]
+        for m_name, m_fn in model_fns.items():
+            for fold_idx, (tr_i, te_i) in enumerate(kf.split(X_oos), 1):
+                X_tr, X_te = impute_and_scale(X_oos[tr_i], X_oos[te_i], fit_on_all=True)
+                met = eval_fold(m_fn, X_tr, y_oos[tr_i], X_te, y_oos[te_i], d_oos[te_i], ret_oos[te_i])
+                split_rows.append({"horizon": h, "model": m_name, "protocol": "Random_5Fold_Matched_OOS", "fold": f"fold_{fold_idx}", **met})
 
         # Protocols 2-4: Walk-forward (decoupling scaler leak vs purge/embargo)
         for proto in WF_PROTOCOLS:
@@ -213,19 +231,59 @@ def main():
     res.to_csv(OUT_CSV, index=False)
     logger.info("Saved %s (%d rows) and %s (%d rows)", OUT_CSV, len(res), OUT_SPLITS_CSV, len(sp_df))
 
-    # Log honest aggregate stats across all 12 (horizon, model) pairs
-    for pr in ("Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler"):
-        sub_p = res[res["protocol"] == pr]
+    # Compute exact unrounded aggregate stats across all 12 (horizon, model) pairs
+    agg_summary = {}
+    for pr in ("Random_5Fold_CV", "Random_5Fold_Matched_OOS"):
+        d_auc_list, d_ic_list = [], []
+        for (h, m_name), g in sp_df[sp_df["protocol"] == pr].groupby(["horizon", "model"]):
+            cln = sp_df[(sp_df["horizon"] == h) & (sp_df["model"] == m_name) & (sp_df["protocol"] == "Purged_Embargo_WF")]
+            d_auc_list.append(float(g["auc_raw"].mean() - cln["auc_raw"].mean()))
+            d_ic_list.append(float(g["cs_ic"].mean() - cln["cs_ic"].mean()))
+        da = np.array(d_auc_list)
+        di = np.array(d_ic_list)
+        agg_summary[pr] = {
+            "auc_diff_min": round(float(da.min()), 4),
+            "auc_diff_max": round(float(da.max()), 4),
+            "auc_diff_mean": round(float(da.mean()), 4),
+            "ic_diff_min": round(float(di.min()), 4),
+            "ic_diff_max": round(float(di.max()), 4),
+            "ic_diff_mean": round(float(di.mean()), 4),
+        }
         logger.info(
-            "ALL-12 %s - Clean | AUC mean=%+.4f median=%+.4f neg=%d/12 range=[%+.4f, %+.4f] | IC mean=%+.4f median=%+.4f neg=%d/12 range=[%+.4f, %+.4f]",
-            pr,
-            sub_p["paired_auc_delta_vs_clean"].mean(), sub_p["paired_auc_delta_vs_clean"].median(),
-            int((sub_p["paired_auc_delta_vs_clean"] < 0).sum()),
-            sub_p["paired_auc_delta_vs_clean"].min(), sub_p["paired_auc_delta_vs_clean"].max(),
-            sub_p["paired_ic_delta_vs_clean"].mean(), sub_p["paired_ic_delta_vs_clean"].median(),
-            int((sub_p["paired_ic_delta_vs_clean"] < 0).sum()),
-            sub_p["paired_ic_delta_vs_clean"].min(), sub_p["paired_ic_delta_vs_clean"].max(),
+            "ALL-12 %s - Clean (unrounded) | AUC mean=%+.4f range=[%+.4f, %+.4f] | IC mean=%+.4f range=[%+.4f, %+.4f]",
+            pr, da.mean(), da.min(), da.max(), di.mean(), di.min(), di.max(),
         )
+
+    for pr in ("Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler"):
+        d_auc_list, d_ic_list = [], []
+        for (h, m_name), g in sp_df[sp_df["protocol"] == pr].groupby(["horizon", "model"]):
+            cln = sp_df[(sp_df["horizon"] == h) & (sp_df["model"] == m_name) & (sp_df["protocol"] == "Purged_Embargo_WF")].sort_values("fold")
+            cur = g.sort_values("fold")
+            d_auc_list.append(float((cur["auc_raw"].values - cln["auc_raw"].values).mean()))
+            d_ic_list.append(float((cur["cs_ic"].values - cln["cs_ic"].values).mean()))
+        da = np.array(d_auc_list)
+        di = np.array(d_ic_list)
+        agg_summary[pr] = {
+            "auc_mean": round(float(da.mean()), 4),
+            "auc_median": round(float(np.median(da)), 4),
+            "auc_neg_count": int((da < 0).sum()),
+            "auc_min": round(float(da.min()), 4),
+            "auc_max": round(float(da.max()), 4),
+            "ic_mean": round(float(di.mean()), 4),
+            "ic_median": round(float(np.median(di)), 4),
+            "ic_neg_count": int((di < 0).sum()),
+            "ic_min": round(float(di.min()), 4),
+            "ic_max": round(float(di.max()), 4),
+        }
+        logger.info(
+            "ALL-12 %s - Clean (unrounded) | AUC mean=%+.4f median=%+.4f neg=%d/12 range=[%+.4f, %+.4f] | IC mean=%+.4f median=%+.4f neg=%d/12 range=[%+.4f, %+.4f]",
+            pr, da.mean(), np.median(da), int((da < 0).sum()), da.min(), da.max(),
+            di.mean(), np.median(di), int((di < 0).sum()), di.min(), di.max(),
+        )
+
+    with open(OUT_SUMMARY_JSON, "w", encoding="utf-8") as f:
+        json.dump(agg_summary, f, indent=2)
+    logger.info("Saved %s", OUT_SUMMARY_JSON)
 
 
 if __name__ == "__main__":
