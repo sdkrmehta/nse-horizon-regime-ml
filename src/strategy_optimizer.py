@@ -1,0 +1,267 @@
+"""
+strategy_optimizer.py — Turnover-Controlled Portfolio Evaluation
+Project: Horizon- and Regime-Specific ML for Stock Return Prediction (NSE)
+
+Evaluates ALL models in artifacts/upgraded_models/predictions_all_splits.csv
+under fixed, pre-specified, causal execution rules using EXACT daily
+mark-to-market returns (fwd_return_1d) and EXACT one-way portfolio weight
+turnover: sum(|w_t - w_{t-1}|).
+
+Rules compared:
+  1. EW_Pos          — long-only equal-weight where signal_score > 0 (daily rebal)
+  2. Top5_Tranche_Nd — top-5 ranked stocks held in N-day overlapping tranches
+  3. CoreTilt_Tr20   — 100% invested B&H core tilted linearly by 20d avg rank
+                       (0.3x bottom -> 1.7x top; captures loser avoidance with 0 cash drag)
+  4. Top5_Tr20_VolTg — Top5_Tranche_20d scaled down when market vol > train 75th pct
+  5. LS_Top5Bot5     — market-neutral 50% long top-5 / 50% short bottom-5
+                       (FUTURES ONLY — evaluated at 10 bps RT)
+
+Cost scenarios:
+  - 25 bps RT (conservative delivery: 20 bps RT + 5 bps slippage)
+  - 13 bps RT (zero-brokerage NSE delivery statutory cost proxy)
+  - 10 bps RT (NSE stock futures proxy for L/S)
+
+Cash yield sensitivity:
+  - 0.0% p.a. (conservative) vs 6.0% p.a. (India T-bill / LIQUIDBEES proxy)
+"""
+
+import logging
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_PATH = PROJECT_ROOT / "data" / "processed" / "features_targets.csv"
+_PRIMARY_PREDS = PROJECT_ROOT / "artifacts" / "upgraded_models" / "predictions_all_splits.csv"
+_NESTED_PREDS  = PROJECT_ROOT / "artifacts" / "upgraded_models" / "upgraded_tabular_models_artifacts" / "predictions_all_splits.csv"
+PREDS_PATH = _PRIMARY_PREDS if _PRIMARY_PREDS.is_file() else _NESTED_PREDS
+OUT_DIR = PROJECT_ROOT / "artifacts" / "upgraded_models"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+TRADING_DAYS = 252
+CASH_RATE_DAILY_6PCT = 0.06 / TRADING_DAYS
+
+
+def compute_metrics(
+    net_ret: pd.Series,
+    turnover: pd.Series,
+    ew_ret: pd.Series,
+) -> dict:
+    r = net_ret.dropna()
+    n_years = len(r) / TRADING_DAYS
+    cum = float((1.0 + r).prod() - 1.0)
+    cagr = (1.0 + cum) ** (1.0 / max(n_years, 1.0 / TRADING_DAYS)) - 1.0
+    vol = float(r.std() * np.sqrt(TRADING_DAYS))
+    sharpe = float(r.mean() * TRADING_DAYS / vol) if vol > 0 else 0.0
+    eq = (1.0 + r).cumprod()
+    mdd = float((eq / eq.cummax() - 1.0).min())
+    calmar = cagr / abs(mdd) if mdd != 0 else np.nan
+
+    diff = (r - ew_ret.reindex(r.index).fillna(0.0)).dropna()
+    ann_alpha = float(diff.mean() * TRADING_DAYS)
+    d_std = float(diff.std())
+    ir = float(diff.mean() / d_std * np.sqrt(TRADING_DAYS)) if d_std > 0 else 0.0
+    t_stat = float(diff.mean() / (d_std / np.sqrt(len(diff)))) if d_std > 0 else 0.0
+
+    return {
+        "cagr_pct": round(cagr * 100, 2),
+        "sharpe": round(sharpe, 2),
+        "max_dd_pct": round(mdd * 100, 2),
+        "calmar": round(calmar, 2) if np.isfinite(calmar) else np.nan,
+        "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
+        "ann_alpha_pct": round(ann_alpha * 100, 2),
+        "ir": round(ir, 2),
+        "alpha_t": round(t_stat, 2),
+    }
+
+
+def simulate_weights(
+    weights: pd.DataFrame,
+    r1: pd.DataFrame,
+    rt_bps: float,
+    cash_daily: float = 0.0,
+) -> tuple[pd.Series, pd.Series]:
+    """Exact mark-to-market daily returns & weight turnover (incl. cash exits/yield)."""
+    r1_al = r1.reindex(weights.index)[weights.columns].fillna(0.0)
+    gross = (weights * r1_al).sum(axis=1)
+    gross_exp = weights.abs().sum(axis=1).clip(0.0, 1.0)
+    cash_yld = (1.0 - gross_exp) * cash_daily
+    turn = weights.diff().abs().sum(axis=1)
+    turn.iloc[0] = weights.iloc[0].abs().sum()
+    net = gross + cash_yld - (rt_bps / 10000.0 / 2.0) * turn
+    return net, turn
+
+
+def build_rule_weights(
+    score_piv: pd.DataFrame,
+    rule: str,
+    mkt_vol: pd.Series,
+    train_vol_q75: float,
+) -> pd.DataFrame:
+    if rule == "EW_Pos":
+        sel = (score_piv > 0).astype(float)
+        return sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
+
+    if rule.startswith("Top5_Tranche_"):
+        n_tr = int(rule.split("_")[-1].replace("d", ""))
+        sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
+        w_d = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
+        return w_d.rolling(n_tr, min_periods=1).mean()
+
+    if rule == "CoreTilt_Tr20":
+        # Linear rank tilt: rank 0 -> 0.3x EW, rank 1 -> 1.7x EW (mean = 1.0x EW)
+        rk = score_piv.rank(axis=1, pct=True).fillna(0.5)
+        raw_w = 0.3 + 1.4 * rk
+        w_d = raw_w.div(raw_w.sum(axis=1), axis=0)
+        return w_d.rolling(20, min_periods=1).mean()
+
+    if rule == "Top5_Tr20_VolTg":
+        sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
+        w_d = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
+        w_tr = w_d.rolling(20, min_periods=1).mean()
+        mv = mkt_vol.reindex(w_tr.index).ffill()
+        # Scale down proportionally above training 75th-percentile volatility (floor 0.4)
+        scale = np.where(mv > train_vol_q75, np.clip(train_vol_q75 / mv, 0.4, 1.0), 1.0)
+        return w_tr.mul(pd.Series(scale, index=w_tr.index), axis=0)
+
+    if rule == "LS_Top5Bot5_Tr20":
+        hi = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
+        lo = score_piv.rank(axis=1, ascending=True, method="first").le(5).astype(float)
+        w_d = 0.5 * hi.div(hi.sum(axis=1), axis=0) - 0.5 * lo.div(lo.sum(axis=1), axis=0)
+        return w_d.rolling(20, min_periods=1).mean()
+
+    raise ValueError(f"Unknown rule: {rule}")
+
+
+def main():
+    logger.info("=" * 72)
+    logger.info("STRATEGY OPTIMIZER — Causal Daily MTM, Exact Weight Turnover")
+    logger.info("=" * 72)
+
+    df = pd.read_csv(DATA_PATH, parse_dates=["Date"])
+    stocks = df[df["Ticker"] != "^NSEI"].copy()
+    r1_all = stocks.pivot_table(index="Date", columns="Ticker", values="fwd_return_1d", aggfunc="first")
+    ew_all = r1_all.mean(axis=1)
+    mkt_vol_all = stocks.groupby("Date")["mkt_vol_20d"].first()
+
+    preds = pd.read_csv(PREDS_PATH, parse_dates=["Date"])
+    horizons = sorted(preds["horizon"].unique())
+    models = sorted(preds["model"].unique())
+    splits = sorted(preds["split"].unique())
+
+    # Map each split to strictly prior market-vol 75th percentile (zero look-ahead!)
+    vol_q75_map = {}
+    for sp in splits:
+        min_dt = preds[preds["split"] == sp]["Date"].min()
+        hist_v = mkt_vol_all[mkt_vol_all.index < min_dt].dropna()
+        vol_q75_map[sp] = float(hist_v.quantile(0.75)) if len(hist_v) > 20 else 0.20
+
+    # Benchmark Buy-and-Hold continuous series
+    all_test_dates = sorted(preds["Date"].unique())
+    ew_oos = ew_all.reindex(all_test_dates).fillna(0.0)
+    ew_20_24 = ew_oos[ew_oos.index < pd.Timestamp("2025-01-01")]
+    ew_25h1 = ew_oos[ew_oos.index >= pd.Timestamp("2025-01-01")]
+    ew_m = compute_metrics(ew_oos, pd.Series(0.0, index=ew_oos.index), ew_oos)
+    ew_m_dev = compute_metrics(ew_20_24, pd.Series(0.0, index=ew_20_24.index), ew_20_24)
+    ew_m_hld = compute_metrics(ew_25h1, pd.Series(0.0, index=ew_25h1.index), ew_25h1)
+    logger.info("EW Buy-and-Hold | Full: CAGR=%.2f%% Sh=%.2f DD=%.2f%% | 20-24: %.2f%% | 25H1: %.2f%%",
+                ew_m["cagr_pct"], ew_m["sharpe"], ew_m["max_dd_pct"],
+                ew_m_dev["cagr_pct"], ew_m_hld["cagr_pct"])
+
+    # Also test Vol-Targeted Buy-and-Hold (checks if vol-scaling itself adds value!)
+    rows = []
+    # Continuous concatenated OOS evaluation (realistic single continuous portfolio 2020->2025 H1)
+    focus_models = [m for m in models if m != "Naive"]
+    for h in horizons:
+        rules = ["EW_Pos", "Top5_Tranche_5d", "Top5_Tranche_20d", "CoreTilt_Tr20", "Top5_Tr20_VolTg", "LS_Top5Bot5_Tr20"]
+        if h >= 10:
+            rules.append(f"Top5_Tranche_{h}d")
+        rules = list(dict.fromkeys(rules))
+
+        for m in focus_models:
+            gm = preds[(preds["horizon"] == h) & (preds["model"] == m)]
+            score_piv = gm.pivot_table(index="Date", columns="Ticker", values="signal_score", aggfunc="first").sort_index()
+            # Build split-aware vol threshold series
+            q75_s = pd.Series(index=score_piv.index, dtype=float)
+            for sp in splits:
+                dt_sp = gm[gm["split"] == sp]["Date"].unique()
+                q75_s.loc[q75_s.index.isin(dt_sp)] = vol_q75_map[sp]
+            q75_s = q75_s.ffill().bfill()
+
+            for rule in rules:
+                if rule == "LS_Top5Bot5_Tr20":
+                    cost_cases = [(10.0, 0.0)]
+                else:
+                    cost_cases = [(25.0, 0.0), (13.0, 0.0), (13.0, CASH_RATE_DAILY_6PCT)]
+
+                # Compute weights once per rule (using scalar proxy if vol-targeted per date)
+                if rule == "Top5_Tr20_VolTg":
+                    sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
+                    w_tr = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0).rolling(20, min_periods=1).mean()
+                    mv = mkt_vol_all.reindex(w_tr.index).ffill()
+                    scale = np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0)
+                    w = w_tr.mul(pd.Series(scale, index=w_tr.index), axis=0)
+                else:
+                    w = build_rule_weights(score_piv, rule, mkt_vol_all, 0.20)
+
+                for rt_bps, c_day in cost_cases:
+                    net, turn = simulate_weights(w, r1_all, rt_bps, c_day)
+                    full_m = compute_metrics(net, turn, ew_oos)
+                    dev_mask = net.index < pd.Timestamp("2025-01-01")
+                    hld_mask = net.index >= pd.Timestamp("2025-01-01")
+                    dev_m = compute_metrics(net[dev_mask], turn[dev_mask], ew_20_24)
+                    hld_m = compute_metrics(net[hld_mask], turn[hld_mask], ew_25h1)
+                    rows.append({
+                        "horizon": h,
+                        "model": m,
+                        "rule": rule,
+                        "rt_bps": rt_bps,
+                        "cash_pct": round(c_day * TRADING_DAYS * 100, 1),
+                        **full_m,
+                        "cagr_20_24": dev_m["cagr_pct"],
+                        "sharpe_20_24": dev_m["sharpe"],
+                        "cagr_25H1": hld_m["cagr_pct"],
+                        "sharpe_25H1": hld_m["sharpe"],
+                    })
+
+    out_df = pd.DataFrame(rows)
+    out_df.to_csv(OUT_DIR / "strategy_grid.csv", index=False)
+
+    # Print clean highlights at 25 bps RT (conservative) & 13 bps RT (zero-brokerage delivery)
+    for rt, cash in [(25.0, 0.0), (13.0, 0.0), (13.0, 6.0)]:
+        sub = out_df[(out_df["rt_bps"] == rt) & (out_df["cash_pct"] == cash)].sort_values("sharpe", ascending=False).head(15)
+        logger.info(
+            "\n=== TOP 15 LONG-ONLY STRATEGIES (RT=%.0f bps, Cash Yield=%.1f%%) ===\n%s",
+            rt, cash,
+            sub[["horizon", "model", "rule", "cagr_pct", "sharpe", "max_dd_pct",
+                 "turn_x_yr", "ann_alpha_pct", "alpha_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
+        )
+
+    # Also show direct apples-to-apples CoreTilt_Tr20 & Ensemble_CS across horizons
+    ens_sub = out_df[(out_df["model"] == "Ensemble_CS") & (out_df["rt_bps"] == 13.0) & (out_df["cash_pct"] == 0.0)]
+    logger.info(
+        "\n=== Ensemble_CS ACROSS ALL HORIZONS & RULES (RT=13 bps, Cash=0%%) ===\n%s",
+        ens_sub[["horizon", "rule", "cagr_pct", "sharpe", "max_dd_pct",
+                 "turn_x_yr", "ann_alpha_pct", "alpha_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
+    )
+
+    # Show L/S market-neutral (futures proxy)
+    ls_sub = out_df[out_df["rule"] == "LS_Top5Bot5_Tr20"].sort_values("sharpe", ascending=False).head(10)
+    logger.info(
+        "\n=== TOP 10 MARKET-NEUTRAL L/S (FUTURES PROXY, RT=10 bps) ===\n%s",
+        ls_sub[["horizon", "model", "cagr_pct", "sharpe", "max_dd_pct",
+                "turn_x_yr", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
+    )
+    logger.info("Saved full strategy grid (%d rows) to %s", len(out_df), OUT_DIR / "strategy_grid.csv")
+
+
+if __name__ == "__main__":
+    main()
