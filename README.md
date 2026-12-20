@@ -130,6 +130,7 @@ Project/
 │   ├── train_upgraded_models.py # Local mirror of Notebook 05 (15 models)
 │   ├── cross_family_ensemble.py # Combines Notebook 05 (Tabular) + 04 (GRU/LSTM)
 │   ├── mega_ensemble_stacking.py # Combines NB 04 + 05 + 06 & causal OOS stacking
+│   ├── generate_v2_figures.py # Generates 300-DPI v2_fig1–v2_fig6 publication plots
 │   ├── portfolio_backtest.py # Fixed causal backtest & exact weight turnover
 │   ├── strategy_optimizer.py # Staggered tranches, CoreTilt, VolTgt & L/S grid
 │   ├── robustness_analysis.py # Cost sweeps (0–50 bps) & ranking concordance
@@ -145,7 +146,7 @@ Project/
 │   └── 06_ann_deep_ensemble_kaggle.ipynb # 5-seed ANN/TCN/Stockformer/CatBoost
 ├── results/
 │   ├── tables/            # Output tables (CSV & JSON summaries)
-│   ├── figures/           # Figures 1–8 (PNG)
+│   ├── figures/           # v1 fig1–8 (PNG) + v2_fig1–6 (NB 04+05+06 PNGs)
 │   ├── predictions/       # Out-of-sample prediction storage
 │   └── experiment_log/    # Per-run experiment logs
 ├── reports/               # Research reports (regimes, final report)
@@ -302,7 +303,7 @@ Exact 3-way alignment (`81,060 / 81,060` keys across NB 04, 05, 06; **0 NaNs, 0 
 | **10d** | **`ANN_RankMLP_CS`** | **`+0.0307`** | **`+1.19`** | `−0.0093` | 4/6 | **0.5137** | 0.5075 | **#1 overall on `10d` IC** across NB 04+05+06 (`+22.16 bps`) |
 | **20d** | `CatBoost_Cls_CS` | **`+0.0312`** | `+0.88` | `−0.0702` | 5/6 | **0.5130** | 0.5021 | Top NB06 `20d` model; trails `RF_Raw` (`+0.0417`) |
 
-*(Newey-West HAC `alpha_nw_t` peaks at **`+1.70`** for `10d RF_Raw CoreTilt_Tr20` and **`+1.65`** for `10d LSTM_Huber_CS Top5_Tranche_20d`. Complete Phase 14 tables in [RESULTS.md](RESULTS.md).)*
+*(Newey-West HAC `alpha_nw_t` peaks at **`+1.70`** for `10d RF_Raw CoreTilt_Tr20` and **`+1.65`** for `10d LSTM_Huber_CS Top5_Tranche_20d`. Complete Phase 14 tables in [RESULTS.md](RESULTS.md); 300-DPI plots in `results/figures/v2_fig1`–`v2_fig6` via [generate_v2_figures.py](src/generate_v2_figures.py).)*
 
 ### Core Research Findings
 1. **Cross-Sectional Signal Is Real and Upgraded**: Removing raw price/volume proxies, adding `^NSEI`/microstructure/cross-sectional features, and switching to pairwise ranking pushed 1d IC from `+0.0317 (t=+4.01)` to **`+0.0365 (t=+4.54)`** (`XGB_Rank_CS`) and **`+0.0376`** (`SuperEns_TabTop`, 6/6 splits positive — 2× `Reversal2d`).
