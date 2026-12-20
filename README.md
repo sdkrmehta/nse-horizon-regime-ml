@@ -1,19 +1,22 @@
 # Horizon- and Regime-Specific ML for Stock Return Prediction
 
-> A leakage-controlled evaluation of predictive and trading performance across forecast horizons and market regimes on the **Indian equity market (NSE)**.
+> A leakage-controlled evaluation of predictive and trading performance across forecast horizons (`1d`, `5d`, `10d`, `20d`) and market regimes on the **Indian equity market (NSE)**, including a post-audit bug-fix pass and upgraded cross-sectional ML/ranking pipeline.
 
 ## Overview
 This repository contains the experimental code, data pipelines, and reproducibility artifacts for a research study on **Indian stock market prediction**. The core question: **Does the best machine-learning model for stock-return prediction change depending on the forecast horizon and the prevailing market regime, and do apparent predictive gains survive leakage-controlled validation and realistic trading costs?**
 
-We compare five models — Naive Baseline, Logistic Regression, Random Forest, XGBoost, and a small LSTM — on **top liquid NSE-listed Indian large-cap stocks**, across two forecast horizons (1-day, 5-day) and three market regimes (low/medium/high volatility), using walk-forward validation with purging/embargo and post-cost trading evaluation.
+We evaluate two research tracks on **top liquid NSE-listed Indian large-cap stocks** (15 equities + Nifty 50 benchmark `^NSEI`, 2015–2025 H1):
+- **Track B (Original 5-Model Baseline — Audited & Fixed)**: Naive Baseline, Logistic Regression, Random Forest, XGBoost, and a small LSTM across `1d`/`5d` horizons and 3 volatility regimes with walk-forward validation, strict purging/embargo, and post-cost backtesting.
+- **Track A (Upgraded Cross-Sectional Pipeline — `v2`)**: 75 adjusted, scale-invariant stationary features (adding `^NSEI` market/beta/residuals, overnight gap vs intraday return, close-location value, 52-week high proximity, and same-day cross-sectional ranks/z-scores), excess-return targets (`fwd_cs_excess_{h}d`), 4 horizons (`1d`, `5d`, `10d`, `20d`), 15 tabular/ranking/Huber models ([05_upgraded_tabular_kaggle.ipynb](notebooks/05_upgraded_tabular_kaggle.ipynb) — **complete**), multi-seed LSTM + GRU ([04_upgraded_lstm_gru_kaggle.ipynb](notebooks/04_upgraded_lstm_gru_kaggle.ipynb) — **pending Kaggle run**), and turnover-controlled execution ([src/strategy_optimizer.py](src/strategy_optimizer.py)).
 
 ## Key Features
-- **Horizon-specific evaluation**: 1-day and 5-day return prediction
-- **Regime-aware analysis**: Low, medium, and high volatility market states
-- **Leakage-controlled validation**: Walk-forward with purging and embargo
-- **Economic evaluation**: Transaction-cost-aware backtesting with Sharpe, drawdown, turnover
+- **Horizon-specific evaluation**: 1d, 5d, 10d, and 20d return and cross-sectional excess-return prediction
+- **Regime-aware analysis**: Low, medium, and high volatility market states (training-only quantile thresholds)
+- **Strict leakage-controlled validation**: Walk-forward with `h + 1` unique-date label purging and 5-day embargo (**24/24 audits PASSED**)
+- **Adjusted, stationary feature engineering**: Split/dividend-adjusted OHLC indicators, normalized MA/MACD/ATR ratios, bounded log volume changes, `^NSEI` context, rolling beta, microstructure, and cross-sectional ranks/z-scores
+- **Economic evaluation**: Exact daily mark-to-market returns, exact one-way weight turnover `sum(|w_t - w_{t-1}|)`, staggered tranches, `CoreTilt`, volatility targeting, `25 / 13 / 10 bps` cost regimes, and `0%` vs `6%` cash yield
 - **Feature stability analysis**: SHAP-based importance across regimes and retraining windows
-- **Full reproducibility**: Frozen configs, logged seeds, Kaggle notebook artifacts
+- **Full reproducibility**: Frozen configs, logged seeds, Kaggle notebooks (`01`–`05`)
 
 ## Research Questions
 | ID | Question |
@@ -120,28 +123,32 @@ Project/
 ├── src/                   # Pipeline source code modules
 │   ├── pipeline.py        # Master pipeline orchestrator
 │   ├── data_loader.py     # Data acquisition & audit
-│   ├── target_engineering.py # 1d & 5d forward return targets
-│   ├── feature_engineering.py # 44 technical & calendar features
+│   ├── target_engineering.py # 1d, 5d, 10d, 20d raw + excess targets
+│   ├── feature_engineering.py # 75 adjusted, stationary, CS & benchmark features
 │   ├── regime_detection.py # Realized volatility regime detection
-│   ├── walk_forward_validation.py # Walk-forward with purging & embargo
-│   ├── portfolio_backtest.py # Trading backtest & transaction costs
-│   ├── robustness_analysis.py # Cost sweeps & ranking concordance
-│   ├── shap_explainability.py # SHAP TreeExplainer feature importance
-│   ├── regression_metrics.py # Centered MAE, MSE, RMSE, MAPE, R2
+│   ├── walk_forward_validation.py # Strict purge (h+1) & 5d embargo splitter
+│   ├── train_upgraded_models.py # Local mirror of Notebook 05 (15 models)
+│   ├── portfolio_backtest.py # Fixed causal backtest & exact weight turnover
+│   ├── strategy_optimizer.py # Staggered tranches, CoreTilt, VolTgt & L/S grid
+│   ├── robustness_analysis.py # Cost sweeps (0–50 bps) & ranking concordance
+│   ├── shap_explainability.py # SHAP TreeExplainer feature importance (early-stopped)
+│   ├── regression_metrics.py # Brier, LogLoss & return-space diagnostics
 │   └── report_generator.py   # Final report and figures generator
-├── notebooks/             # Kaggle training notebooks (ML, LSTM, SHAP)
-│   ├── 01_tabular_ml_training.ipynb
-│   ├── 02_lstm_sequence_training.ipynb
-│   └── 03_shap_explainability_analysis.ipynb
+├── notebooks/             # Kaggle training notebooks (ML, LSTM/GRU, SHAP)
+│   ├── 01_tabular_ml_training.ipynb      # Baseline tabular (fixed purge + ES)
+│   ├── 02_lstm_sequence_training.ipynb   # Baseline LSTM (fixed seq + date val)
+│   ├── 03_shap_explainability_analysis.ipynb # SHAP (fixed purge + ES)
+│   ├── 04_upgraded_lstm_gru_kaggle.ipynb # Upgraded 3-seed LSTM+GRU (Huber CS)
+│   └── 05_upgraded_tabular_kaggle.ipynb  # Upgraded 15-model suite & ablation
 ├── results/
 │   ├── tables/            # Output tables (CSV & JSON summaries)
 │   ├── figures/           # Figures 1–8 (PNG)
 │   ├── predictions/       # Out-of-sample prediction storage
 │   └── experiment_log/    # Per-run experiment logs
 ├── reports/               # Research reports (regimes, final report)
-└── artifacts/kaggle/      # Model prediction artifacts from Kaggle
-    ├── tabular_ml_models/
-    └── lstm_sequence_models/
+└── artifacts/
+    ├── kaggle/            # Baseline prediction artifacts from Kaggle (pre-fix)
+    └── upgraded_models/   # Notebook 05 outputs + strategy_grid.csv
 ```
 
 ## Models
@@ -207,32 +214,66 @@ To execute the local stages sequentially:
 
 ## Experimental Results
 
-All results are averaged across the 6 chronological walk-forward test periods (2020 through 2025 H1). The economic backtest evaluates a long-only equal-weight portfolio under **20 bps round-trip transaction costs + 5 bps slippage**.
+> **Audit & Upgrade Note (2026-12):** A full audit fixed unadjusted `High`/`Low` mixing (`williams_r_14`), non-stationary INR/volume-level proxies and raw `month`, `ALL_DATES` purge bugs on `h≥5`, LSTM sequence off-by-one/ticker-split validation, `backtest_5d` look-ahead `mode()` and `r/5` scaling, and `backtest_1d` turnover undercounting. Legacy `artifacts/kaggle/` predictions are from the **pre-fix** run; **Notebook 05** (`artifacts/upgraded_models/`) is trained on the clean, rebuilt 75-feature, 4-horizon dataset (**24/24 strict leakage audits PASSED**). **Notebook 04** (multi-seed LSTM + GRU) is pending Kaggle completion.
 
-### Master Performance Summary Table
+### 1. Pre-Fix Baseline — Corrected Evaluation (25 bps effective RT, exact weight turnover)
 
-| Horizon | Model | Accuracy | ROC-AUC | Gross CAGR | Net CAGR | Gross Sharpe | Max DD | Cost Drag | MAE | RMSE | R² |
-|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **1d** | **Naive Baseline** | **0.5132** | 0.5000 | 18.5% | **18.3%** | 1.18 | -14.2% | **0.2 pp** | 0.4993 | 0.4996 | -1024.5 |
-| 1d | Logistic Regression | 0.4993 | 0.5060 | 13.8% | 5.0% | 0.85 | -15.3% | 8.8 pp | 0.0239 | 0.0321 | -2.41 |
-| 1d | Random Forest | 0.5077 | 0.5138 | 24.5% | 14.3% | 1.33 | -16.4% | 10.3 pp | 0.0207 | 0.0287 | -1.70 |
-| 1d | XGBoost | 0.5125 | **0.5174** | **26.4%** | 13.0% | **1.44** | -14.9% | 13.3 pp | 0.0523 | 0.0674 | -15.74 |
-| 1d | Small LSTM | 0.5052 | 0.5019 | 15.8% | 13.7% | 1.02 | -16.3% | 2.1 pp | 0.0236 | 0.0303 | -2.38 |
-| **5d** | **Naive Baseline** | **0.5358** | 0.5000 | 20.0% | **19.8%** | **2.71** | **-2.4%** | **0.2 pp** | 0.4964 | 0.4980 | -202.9 |
-| 5d | Logistic Regression | 0.4929 | 0.4955 | -14.9% | -16.5% | -1.98 | -4.6% | 1.6 pp | 0.0383 | 0.0506 | -0.71 |
-| 5d | Random Forest | 0.5044 | 0.5118 | -17.3% | -18.6% | -2.24 | -5.8% | 1.2 pp | **0.0368** | **0.0504** | -0.86 |
-| 5d | XGBoost | 0.5192 | **0.5176** | 9.2% | 7.5% | 1.50 | -3.3% | 1.7 pp | 0.0827 | 0.1039 | -7.08 |
-| 5d | Small LSTM | 0.5250 | 0.4892 | 19.1% | 18.0% | 2.56 | -2.4% | 1.1 pp | 0.0550 | 0.0689 | -2.72 |
+| Horizon | Model | Old Reported Net CAGR | **Corrected Net CAGR** | Gross CAGR | Gross Sharpe | Max DD |
+|:---:|:---|:---:|:---:|:---:|:---:|:---:|
+| **1d** | **Naive Baseline** | 18.3% | **18.29%** | 18.46% | 1.18 | −14.25% |
+| 1d | Small LSTM | 13.7% | 10.30% | 15.80% | 1.02 | −16.25% |
+| 1d | XGBoost | 13.0% | −3.47% | 26.36% | 1.44 | −14.87% |
+| 1d | Random Forest | 14.3% | −5.75% | 24.53% | 1.33 | −16.44% |
+| 1d | Logistic Regression | 5.0% | −11.47% | 13.82% | 0.85 | −15.32% |
+| **5d** | **Naive Baseline** | 19.8% *(Sh 2.71, DD −2.4%)* | **18.49%** | 18.66% | 1.21 | −11.43% |
+| 5d | Small LSTM | 18.0% | 17.05% | 19.01% | 1.21 | −11.26% |
+| 5d | XGBoost | 7.5% | 13.47% | 18.60% | 1.21 | −13.80% |
+| 5d | Random Forest | −18.6% | 6.37% | 13.16% | 0.99 | −14.84% |
+| 5d | Logistic Regression | −16.5% | 2.46% | 8.65% | 0.66 | −13.94% |
 
-*Benchmark: Equal-weight Buy-and-Hold across all 15 stocks achieved a mean CAGR of 18.49% (Sharpe 1.19, Max DD -15.91%).*
+*(Pre-fix classifiers had `log_loss` 0.6935–0.7027 — worse than coin-flip `0.6931` — confirming the need for early stopping and feature cleanup.)*
+
+### 2. Upgraded Tabular Models — Notebook 05 (`artifacts/upgraded_models/`, 75 Features, 4 Horizons)
+
+Selected highlights from `model_summary.csv` (all 60 model × horizon rows in [RESULTS.md](RESULTS.md)):
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | 2020–24 IC | **2025 H1 IC** | Splits > 0 | AUC (cs) | LogLoss |
+|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **1d** | **`XGB_Rank_CS`** | **`+0.0365`** | **`+4.54`** | `+0.0363` | **`+0.0388`** | **6/6** | 0.5170 | — |
+| **1d** | **`Ensemble_CS`** | `+0.0355` | `+4.22` | `+0.0344` | **`+0.0470`** | **6/6** | **0.5189** | — |
+| **1d** | **`RF_Raw`** | `+0.0337` | `+3.95` | `+0.0314` | **`+0.0581`** | **6/6** | 0.5155 | **0.6928** |
+| **1d** | `XGB_Cls_Raw` *(75 feat)* | `+0.0296` | `+3.65` | `+0.0290` | `+0.0352` | 6/6 | 0.5118 | 0.6935 |
+| **1d** | `XGB_Cls_Base36` *(35 feat)* | `+0.0277` | `+3.43` | `+0.0266` | `+0.0394` | 6/6 | 0.5122 | **0.6929** |
+| **1d** | `Reversal2d` *(benchmark)* | `+0.0183` | `+2.13` | `+0.0184` | `+0.0177` | 5/6 | 0.5093 | — |
+| **5d** | **`RF_Raw`** | **`+0.0307`** | `+1.66` | `+0.0274` | **`+0.0661`** | **6/6** | 0.5144 | **0.6914** |
+| **5d** | `XGB_Rank_CS` | `+0.0259` | `+1.46` | `+0.0230` | **`+0.0567`** | 5/6 | 0.5149 | — |
+| **10d** | **`RF_Raw`** | **`+0.0260`** | `+0.99` | `+0.0267` | **`+0.0187`** | 5/6 | 0.5105 | **0.6879** |
+| **20d** | `XGB_Huber_CS` | **`+0.0525`** | `+1.47` | `+0.0627` | `−0.0710` | 5/6 | 0.5124 | — |
+| **20d** | `XGB_Cls_Base36` | `+0.0493` | `+1.34` | `+0.0536` | `+0.0013` | **6/6** | **0.5302** | **0.6781** |
+| **20d** | **`RF_Raw`** | `+0.0417` | `+1.22` | `+0.0417` | **`+0.0419`** | **6/6** | 0.5115 | **0.6817** |
+| **20d** | **`XGB_Rank_CS`** | `+0.0357` | `+1.04` | `+0.0352` | **`+0.0418`** | **6/6** | 0.5144 | — |
+
+### 3. Turnover-Controlled Post-Cost Trading Results (`src/strategy_optimizer.py`)
+
+Continuous OOS equity evaluation (`2020–2025 H1`, exact daily MTM, exact weight turnover). **Benchmarks:** EW Buy-and-Hold `18.29%` CAGR / Sharpe `0.97` / Max DD `−37.60%`; EW B&H + Vol-Targeting (`0%` cash) `16.52%` CAGR / Sharpe `1.13` / Max DD `−23.52%`.
+
+| Horizon | Model | Execution Rule | Costs / Cash | Net CAGR | Sharpe | Max DD | Turn/yr | Alpha vs B&H (`t`) | **2025 H1** |
+|:---:|:---|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **10d** | **`RF_Raw`** | `Top5_Tranche_20d` | 13 bps / 0% | **`22.29%`** | 1.10 | −39.59% | 15.0× | +3.76% (+1.54) | **29.84%** |
+| **20d** | **`RF_Raw`** | `Top5_Tranche_20d` | 13 bps / 0% | **`22.13%`** | 1.08 | −38.45% | 15.6× | +3.82% (+1.54) | **24.64%** |
+| **20d** | `XGB_Cls_Base36` | `Top5_Tranche_20d` | 13 bps / 0% | `22.04%` | 1.04 | −39.47% | 14.4× | +3.90% (+1.40) | 13.90% |
+| **5d** | **`XGB_Rank_CS`** | `Top5_Tranche_20d` | 13 bps / 0% | `21.06%` | 1.08 | −38.47% | 16.5× | +2.72% (+1.59) | 12.18% |
+| **10d** | `RF_Raw` | `CoreTilt_Tr20` | 13 bps / 0% | `19.44%` | 1.01 | −38.23% | **5.3×** | +1.26% (+1.58) | 16.92% |
+| **20d** | **`XGB_Cls_Base36`** | `Top5_Tr20_VolTg` | 13 bps / 6% | `21.04%` | **1.32** | **−24.10%** | 14.9× | +1.98% (+0.54) | 11.01% |
+| **10d** | **`RF_Raw`** | `Top5_Tr20_VolTg` | 13 bps / 6% | `20.51%` | **1.32** | −25.69% | 15.1× | +1.37% (+0.36) | **24.65%** |
+| **20d** | **`RF_Raw`** | `Top5_Tr20_VolTg` | 13 bps / 6% | `20.66%` | **1.31** | **−24.06%** | 15.7× | +1.63% (+0.44) | **20.87%** |
+| **1d** | `Ensemble_CS` | `EW_Pos` *(high turnover)* | 13 bps / 0% | `8.17%` | 0.48 | −42.18% | 173.2× | −8.60% (−3.15) | 9.30% |
 
 ### Core Research Findings
-
-1. **Market Efficiency on NSE Large Caps**: All machine learning models achieve test accuracies near random (0.49–0.54) and ROC-AUCs near 0.50–0.518, showing limited directional predictability once future leakage is rigorously eliminated.
-2. **Transaction Cost Alpha Erosion (H4 Confirmed)**: While XGBoost generates the highest gross return on the 1-day horizon (26.4% CAGR), its high turnover incurs a **13.3 percentage-point cost drag**, lowering its net CAGR to 13.0% — well below the Naive baseline (18.3% net).
-3. **Horizon Inversion (H2 Confirmed)**: Model ranking completely reverses between horizons. Random Forest ranks #2 in 1-day net CAGR (14.3%) but collapses to -18.6% net CAGR on the 5-day horizon due to systematic momentum fading.
-4. **Regime Dependence (H1 & H3)**: Volatility regimes strongly influence performance. During the high-volatility COVID shock of 2020, Random Forest generated +37.95% net CAGR (+16.2 pp above Buy-and-Hold). Regime-conditional model routing (+16.2% CAGR) beats global XGBoost (+10.7%) by +5.5 pp.
-5. **SHAP Feature Stability (RQ6)**: Predictive feature hierarchies are highly stable across all 6 chronological retraining windows (Kendall's $W \ge 0.82$, $p < 0.001$) and across regimes (Spearman $r \ge 0.91$). Calendar seasonality (`month`) dominates 5-day forecasts, while short-term mean-reversion (`return_2d`, `hl_range_pct`) dominates 1-day predictions.
+1. **Cross-Sectional Signal Is Real and Upgraded**: Removing raw price/volume proxies, adding `^NSEI`/microstructure/cross-sectional features, and switching to pairwise ranking pushed 1d IC from `+0.0317 (t=+4.01)` to **`+0.0365 (t=+4.54)`** (`XGB_Rank_CS`, 6/6 splits positive — 2× `Reversal2d`).
+2. **Probability Calibration Fixed**: Early stopping + shallow regularization brought `log_loss` below `0.6931` (`0.6781–0.6929`).
+3. **Turnover Control Unlocks Profit**: Switching from daily `EW_Pos` (`173×/yr` → `8.17%` net) to 20-day staggered tranches (`15×/yr`) lifted `RF_Raw (10d/20d)` to **`22.1–22.3%` net CAGR** (`+3.8–4.0 pp` over EW B&H) at 13 bps delivery RT; adding vol-targeting lifted Sharpe to **`1.31–1.32`** and cut Max DD from `−37.6%` to `−24.1%` (roughly half the Sharpe gain comes from vol-targeting and half from ML stock selection).
+4. **Statistical Caution**: Excess alpha `t`-stats vs Buy-and-Hold peak at **`+1.54` to `+1.59`** (promising, not yet `> 2.0`), and screening `938` grid configurations carries multiple-testing risk. Also note several pure `*_CS` models flipped negative at 10d/20d in `2025 H1` as `Mom20d` turned strongly positive (`+0.1007`), whereas `RF_Raw` and `XGB_Rank_CS` stayed positive across both regimes.
 
 ### Research Questions & Hypothesis Verdicts
 
