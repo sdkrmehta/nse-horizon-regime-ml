@@ -7,7 +7,7 @@ This repository contains the experimental code, data pipelines, and reproducibil
 
 We evaluate two research tracks on **top liquid NSE-listed Indian large-cap stocks** (15 equities + Nifty 50 benchmark `^NSEI`, 2015–2025 H1):
 - **Track B (Original 5-Model Baseline — Audited & Fixed)**: Naive Baseline, Logistic Regression, Random Forest, XGBoost, and a small LSTM across `1d`/`5d` horizons and 3 volatility regimes with walk-forward validation, strict purging/embargo, and post-cost backtesting.
-- **Track A (Upgraded Cross-Sectional Pipeline — `v2`)**: 75 adjusted, scale-invariant stationary features (adding `^NSEI` market/beta/residuals, overnight gap vs intraday return, close-location value, 52-week high proximity, and same-day cross-sectional ranks/z-scores), excess-return targets (`fwd_cs_excess_{h}d`), 4 horizons (`1d`, `5d`, `10d`, `20d`), 15 tabular/ranking/Huber models ([05_upgraded_tabular_kaggle.ipynb](notebooks/05_upgraded_tabular_kaggle.ipynb) — **complete**), multi-seed LSTM + GRU ([04_upgraded_lstm_gru_kaggle.ipynb](notebooks/04_upgraded_lstm_gru_kaggle.ipynb) — **pending Kaggle run**), and turnover-controlled execution ([src/strategy_optimizer.py](src/strategy_optimizer.py)).
+- **Track A (Upgraded Cross-Sectional Pipeline — `v2`)**: 75 adjusted, scale-invariant stationary features (adding `^NSEI` market/beta/residuals, overnight gap vs intraday return, close-location value, 52-week high proximity, and same-day cross-sectional ranks/z-scores), excess-return targets (`fwd_cs_excess_{h}d`), 4 horizons (`1d`, `5d`, `10d`, `20d`), 15 tabular/ranking/Huber models ([05_upgraded_tabular_kaggle.ipynb](notebooks/05_upgraded_tabular_kaggle.ipynb) — **complete**), 3-seed LSTM + GRU ([04_upgraded_lstm_gru_kaggle.ipynb](notebooks/04_upgraded_lstm_gru_kaggle.ipynb) — **complete**), zero-tuning cross-family ensembles ([src/cross_family_ensemble.py](src/cross_family_ensemble.py) — **complete**), and turnover-controlled execution ([src/strategy_optimizer.py](src/strategy_optimizer.py)).
 
 ## Key Features
 - **Horizon-specific evaluation**: 1d, 5d, 10d, and 20d return and cross-sectional excess-return prediction
@@ -128,6 +128,7 @@ Project/
 │   ├── regime_detection.py # Realized volatility regime detection
 │   ├── walk_forward_validation.py # Strict purge (h+1) & 5d embargo splitter
 │   ├── train_upgraded_models.py # Local mirror of Notebook 05 (15 models)
+│   ├── cross_family_ensemble.py # Combines Notebook 05 (Tabular) + 04 (GRU/LSTM)
 │   ├── portfolio_backtest.py # Fixed causal backtest & exact weight turnover
 │   ├── strategy_optimizer.py # Staggered tranches, CoreTilt, VolTgt & L/S grid
 │   ├── robustness_analysis.py # Cost sweeps (0–50 bps) & ranking concordance
@@ -148,7 +149,7 @@ Project/
 ├── reports/               # Research reports (regimes, final report)
 └── artifacts/
     ├── kaggle/            # Baseline prediction artifacts from Kaggle (pre-fix)
-    └── upgraded_models/   # Notebook 05 outputs + strategy_grid.csv
+    └── upgraded_models/   # Notebook 05 + Notebook 04 outputs & cross-family grids
 ```
 
 ## Models
@@ -214,7 +215,7 @@ To execute the local stages sequentially:
 
 ## Experimental Results
 
-> **Audit & Upgrade Note (2026-12):** A full audit fixed unadjusted `High`/`Low` mixing (`williams_r_14`), non-stationary INR/volume-level proxies and raw `month`, `ALL_DATES` purge bugs on `h≥5`, LSTM sequence off-by-one/ticker-split validation, `backtest_5d` look-ahead `mode()` and `r/5` scaling, and `backtest_1d` turnover undercounting. Legacy `artifacts/kaggle/` predictions are from the **pre-fix** run; **Notebook 05** (`artifacts/upgraded_models/`) is trained on the clean, rebuilt 75-feature, 4-horizon dataset (**24/24 strict leakage audits PASSED**). **Notebook 04** (multi-seed LSTM + GRU) is pending Kaggle completion.
+> **Audit & Upgrade Note (2026-12):** A full audit fixed unadjusted `High`/`Low` mixing (`williams_r_14`), non-stationary INR/volume-level proxies and raw `month`, `ALL_DATES` purge bugs on `h≥5`, LSTM sequence off-by-one/ticker-split validation, `backtest_5d` look-ahead `mode()` and `r/5` scaling, and `backtest_1d` turnover undercounting. Legacy `artifacts/kaggle/` predictions are from the **pre-fix** run; **both Notebook 05 and Notebook 04** (`artifacts/upgraded_models/`) are trained on the clean, rebuilt 75-feature, 4-horizon dataset (**24/24 strict leakage audits PASSED**, exact `81,060`-key alignment).
 
 ### 1. Pre-Fix Baseline — Corrected Evaluation (25 bps effective RT, exact weight turnover)
 
@@ -269,11 +270,27 @@ Continuous OOS equity evaluation (`2020–2025 H1`, exact daily MTM, exact weigh
 | **20d** | **`RF_Raw`** | `Top5_Tr20_VolTg` | 13 bps / 6% | `20.66%` | **1.31** | **−24.06%** | 15.7× | +1.63% (+0.44) | **20.87%** |
 | **1d** | `Ensemble_CS` | `EW_Pos` *(high turnover)* | 13 bps / 0% | `8.17%` | 0.48 | −42.18% | 173.2× | −8.60% (−3.15) | 9.30% |
 
+### 4. Notebook 04 (LSTM + GRU) & Cross-Family Ensemble (`src/cross_family_ensemble.py`)
+
+Both sequence models improved sharply over the pre-fix LSTM (`5d AUC = 0.4892` → **`GRU_Huber_CS 5d CS-IC = +0.0245`**, **`AUC_cs = 0.5107`**, low rank correlation `0.22–0.48` vs trees), adding genuine diversity to the ensemble:
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | **2025 H1 IC** | Splits > 0 | `Top5_Tr20` (13 bps) | `Top5_Tr20_VolTg` (13 bps, 6%) |
+|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **1d** | **`SuperEns_TabTop`** *(RF + XGB Rank)* | **`+0.0376`** | **`+4.51`** | **`+0.0605`** | **6/6** | — | — |
+| **5d** | **`SuperEns_Core3`** *(RF + XGB Rank + GRU)* | **`+0.0358`** | **`+1.94`** | **`+0.0542`** | 5/6 | **`21.87%` / Sh `1.10` (`t=+1.62`)** | `20.09%` / Sh `1.31` |
+| **5d** | `SuperEns_TabTop` *(control, no GRU)* | `+0.0322` | `+1.77` | `+0.0685` | 5/6 | `19.85%` / Sh `1.03` (`t=+0.89`) | — |
+| **5d** | `GRU_Huber_CS` *(3-seed)* | `+0.0245` | `+1.36` | `+0.0195` | 4/6 | `21.15%` / Sh `1.05` (`t=+1.25`) | — |
+| **10d** | **`LSTM_Huber_CS`** *(3-seed)* | `+0.0115` | `+0.46` | **`+0.0771`** | 5/6 | **`22.63%` / Sh `1.14` (`t=+1.58`)** | **`21.36%` / Sh `1.37` (DD `−22.4%`)** |
+| **20d** | **`RF_Raw`** / `SuperEns_TabTop` | **`+0.0417`** / `+0.0413` | `+1.22` / `+1.24` | `+0.0419` / **`+0.0474`** | **6/6** | `22.13%` / `21.42%` | `20.66%` / `20.30%` |
+
+*(Adding `GRU_Huber_CS` to `RF_Raw + XGB_Rank_CS` at 5d improved IC by `+0.0036`, CAGR by `+2.02 pp`, Sharpe by `+0.07`, and `alpha_t` from `+0.89` → **`+1.62`** — the highest `alpha_t` across all models. Full correlation and strategy tables in [RESULTS.md](RESULTS.md).)*
+
 ### Core Research Findings
-1. **Cross-Sectional Signal Is Real and Upgraded**: Removing raw price/volume proxies, adding `^NSEI`/microstructure/cross-sectional features, and switching to pairwise ranking pushed 1d IC from `+0.0317 (t=+4.01)` to **`+0.0365 (t=+4.54)`** (`XGB_Rank_CS`, 6/6 splits positive — 2× `Reversal2d`).
-2. **Probability Calibration Fixed**: Early stopping + shallow regularization brought `log_loss` below `0.6931` (`0.6781–0.6929`).
-3. **Turnover Control Unlocks Profit**: Switching from daily `EW_Pos` (`173×/yr` → `8.17%` net) to 20-day staggered tranches (`15×/yr`) lifted `RF_Raw (10d/20d)` to **`22.1–22.3%` net CAGR** (`+3.8–4.0 pp` over EW B&H) at 13 bps delivery RT; adding vol-targeting lifted Sharpe to **`1.31–1.32`** and cut Max DD from `−37.6%` to `−24.1%` (roughly half the Sharpe gain comes from vol-targeting and half from ML stock selection).
-4. **Statistical Caution**: Excess alpha `t`-stats vs Buy-and-Hold peak at **`+1.54` to `+1.59`** (promising, not yet `> 2.0`), and screening `938` grid configurations carries multiple-testing risk. Also note several pure `*_CS` models flipped negative at 10d/20d in `2025 H1` as `Mom20d` turned strongly positive (`+0.1007`), whereas `RF_Raw` and `XGB_Rank_CS` stayed positive across both regimes.
+1. **Cross-Sectional Signal Is Real and Upgraded**: Removing raw price/volume proxies, adding `^NSEI`/microstructure/cross-sectional features, and switching to pairwise ranking pushed 1d IC from `+0.0317 (t=+4.01)` to **`+0.0365 (t=+4.54)`** (`XGB_Rank_CS`) and **`+0.0376`** (`SuperEns_TabTop`, 6/6 splits positive — 2× `Reversal2d`).
+2. **Neural Diversity Helps at Multi-Day Horizons**: Fixed multi-seed `GRU`/`LSTM` predictions show low rank correlation (`0.22–0.48`) with trees. At `5d`, adding `GRU_Huber_CS` to `RF_Raw + XGB_Rank_CS` (`SuperEns_Core3`) beat every constituent model on IC, Sharpe, and `alpha_t` (`+1.62`). At `10d`, `LSTM_Huber_CS` achieved the top risk-adjusted long-only return (`21.36%` / Sharpe `1.37` / DD `−22.39%` with vol-targeting).
+3. **Probability Calibration Fixed**: Early stopping + shallow regularization brought `log_loss` below `0.6931` (`0.6781–0.6929`).
+4. **Turnover Control Unlocks Profit**: Switching from daily `EW_Pos` (`173×/yr` → `8.17%` net) to 20-day staggered tranches (`15×/yr`) lifted top models to **`21.9–22.6%` net CAGR** at 13 bps delivery RT; adding vol-targeting lifted Sharpe to **`1.31–1.37`** and cut Max DD from `−37.6%` to `−22.4%`.
+5. **Statistical Caution**: Excess alpha `t`-stats vs Buy-and-Hold peak at **`+1.62`** (promising, still below `t = 2.0`), and screening multiple models/horizons/rules introduces multiple-testing risk. Also note several pure `*_CS` models flipped negative at 10d/20d in `2025 H1` as `Mom20d` turned strongly positive (`+0.1007`), whereas `RF_Raw`, `XGB_Rank_CS`, and `SuperEns_Core3` stayed positive across both regimes.
 
 ### Research Questions & Hypothesis Verdicts
 
