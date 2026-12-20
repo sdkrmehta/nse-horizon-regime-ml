@@ -2,49 +2,49 @@
   "top5_features_1d": [
     {
       "feature": "return_2d",
-      "mean_abs_shap": 0.064672
+      "mean_abs_shap": 0.016876
+    },
+    {
+      "feature": "price_sma_ratio_20",
+      "mean_abs_shap": 0.013699
     },
     {
       "feature": "hl_range_pct",
-      "mean_abs_shap": 0.050912
+      "mean_abs_shap": 0.008979
     },
     {
-      "feature": "month",
-      "mean_abs_shap": 0.049787
+      "feature": "sma_5_20_ratio",
+      "mean_abs_shap": 0.00804
     },
     {
-      "feature": "return_1d",
-      "mean_abs_shap": 0.037785
-    },
-    {
-      "feature": "return_20d",
-      "mean_abs_shap": 0.037034
+      "feature": "relative_volume_20",
+      "mean_abs_shap": 0.00776
     }
   ],
   "top5_features_5d": [
     {
-      "feature": "month",
-      "mean_abs_shap": 0.114239
+      "feature": "relative_volume_20",
+      "mean_abs_shap": 0.006217
     },
     {
-      "feature": "atr_14",
-      "mean_abs_shap": 0.060651
+      "feature": "price_sma_ratio_5",
+      "mean_abs_shap": 0.005129
     },
     {
-      "feature": "volume_sma_20",
-      "mean_abs_shap": 0.047639
+      "feature": "sma_5_20_ratio",
+      "mean_abs_shap": 0.004441
     },
     {
-      "feature": "macd_histogram",
-      "mean_abs_shap": 0.046528
+      "feature": "bb_width_20",
+      "mean_abs_shap": 0.004316
     },
     {
-      "feature": "volatility_10d",
-      "mean_abs_shap": 0.044593
+      "feature": "volatility_20d",
+      "mean_abs_shap": 0.003984
     }
   ],
-  "stability_spearman_1d": 0.8247,
-  "stability_spearman_5d": 0.7816,
-  "kendalls_W_1d": 0.8601,
-  "kendalls_W_5d": 0.8242
+  "stability_spearman_1d": 0.4284,
+  "stability_spearman_5d": 0.4131,
+  "kendalls_W_1d": 0.509,
+  "kendalls_W_5d": 0.5355
 }
