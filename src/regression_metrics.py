@@ -108,19 +108,40 @@ def _r2(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     return float(1.0 - ss_res / ss_tot)
 
 
-def compute_all_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
-    """Return dict with MAE, MSE, RMSE, MAPE, R².
+def _brier(y_true_label: np.ndarray, y_prob: np.ndarray) -> float:
+    """Brier score (proper scoring rule for probabilistic classifiers)."""
+    return float(np.mean((y_prob - y_true_label) ** 2))
 
-    y_true : actual forward return
-    y_pred : centred probability (y_prob - 0.5) — directional signal in return-space
+
+def _log_loss(y_true_label: np.ndarray, y_prob: np.ndarray) -> float:
+    """Binary cross-entropy with safe clipping."""
+    p = np.clip(y_prob, 1e-15, 1.0 - 1e-15)
+    return float(-np.mean(y_true_label * np.log(p) + (1.0 - y_true_label) * np.log(1.0 - p)))
+
+
+def compute_all_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    y_true_label: np.ndarray | None = None,
+    y_prob: np.ndarray | None = None,
+) -> dict:
+    """Return dict with MAE, MSE, RMSE, MAPE, R², plus proper Brier / LogLoss.
+
+    NOTE: When models are binary classifiers without a calibrated return forecast,
+    y_pred = y_prob - 0.5 is NOT on the same variance scale as actual returns;
+    use Brier / LogLoss to judge classifier probability quality.
     """
-    return {
+    out = {
         "MAE":  round(_mae(y_true, y_pred),  6),
         "MSE":  round(_mse(y_true, y_pred),  8),
         "RMSE": round(_rmse(y_true, y_pred), 6),
         "MAPE": round(_mape(y_true, y_pred), 4),
         "R2":   round(_r2(y_true, y_pred),   6),
     }
+    if y_true_label is not None and y_prob is not None:
+        out["Brier"]   = round(_brier(y_true_label, y_prob), 6)
+        out["LogLoss"] = round(_log_loss(y_true_label, y_prob), 6)
+    return out
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -135,19 +156,28 @@ def load_ml_predictions() -> pd.DataFrame:
 
     df["horizon"] = df["horizon"].astype(int)
 
-    # Select the correct actual return based on horizon
     df["y_true_return"] = np.where(
         df["horizon"] == 1,
         pd.to_numeric(df["fwd_return_1d"], errors="coerce"),
         pd.to_numeric(df["fwd_return_5d"], errors="coerce"),
     )
+    df["y_true_label"] = np.where(
+        df["horizon"] == 1,
+        pd.to_numeric(df["fwd_label_1d"], errors="coerce"),
+        pd.to_numeric(df["fwd_label_5d"], errors="coerce"),
+    )
     df["y_prob"] = pd.to_numeric(df["y_prob"], errors="coerce")
 
-    # Centre y_prob: directional signal in return-space
-    # y_prob in [0,1] → y_pred_centered in [-0.5, +0.5], centred at 0
-    df["y_pred"] = df["y_prob"] - 0.5
+    # Use true continuous return prediction if provided by regression model;
+    # otherwise fall back to centred directional signal (unit-mismatched proxy).
+    if "y_pred_return" in df.columns:
+        df["y_pred"] = pd.to_numeric(df["y_pred_return"], errors="coerce")
+        df["pred_source"] = "y_pred_return"
+    else:
+        df["y_pred"] = df["y_prob"] - 0.5
+        df["pred_source"] = "y_prob_minus_0.5_proxy"
 
-    return df[["split", "horizon", "model", "y_true_return", "y_pred"]].dropna()
+    return df[["split", "horizon", "model", "y_true_return", "y_true_label", "y_prob", "y_pred", "pred_source"]].dropna()
 
 
 def load_lstm_predictions() -> pd.DataFrame:
@@ -164,12 +194,17 @@ def load_lstm_predictions() -> pd.DataFrame:
         pd.to_numeric(df["fwd_return_1d"], errors="coerce"),
         pd.to_numeric(df["fwd_return_5d"], errors="coerce"),
     )
+    df["y_true_label"] = pd.to_numeric(df["y_true"], errors="coerce")
     df["y_prob"] = pd.to_numeric(df["y_prob"], errors="coerce")
 
-    # Centre y_prob: directional signal in return-space
-    df["y_pred"] = df["y_prob"] - 0.5
+    if "y_pred_return" in df.columns:
+        df["y_pred"] = pd.to_numeric(df["y_pred_return"], errors="coerce")
+        df["pred_source"] = "y_pred_return"
+    else:
+        df["y_pred"] = df["y_prob"] - 0.5
+        df["pred_source"] = "y_prob_minus_0.5_proxy"
 
-    return df[["split", "horizon", "model", "y_true_return", "y_pred"]].dropna()
+    return df[["split", "horizon", "model", "y_true_return", "y_true_label", "y_prob", "y_pred", "pred_source"]].dropna()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -177,12 +212,7 @@ def load_lstm_predictions() -> pd.DataFrame:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def compute_per_split(all_preds: pd.DataFrame) -> pd.DataFrame:
-    """Compute all 5 metrics for each (model, horizon, split) triple.
-
-    y_true = y_true_return (actual forward return)
-    y_pred = y_pred (centred probability = y_prob - 0.5)
-    Both columns are set at load time.
-    """
+    """Compute return-space metrics plus proper Brier / LogLoss."""
     records = []
     splits  = sorted(all_preds["split"].unique())
 
@@ -198,21 +228,17 @@ def compute_per_split(all_preds: pd.DataFrame) -> pd.DataFrame:
                     continue
 
                 y_true = sub["y_true_return"].values
-                y_pred = sub["y_pred"].values  # already centred: y_prob - 0.5
+                y_pred = sub["y_pred"].values
+                y_lbl  = sub["y_true_label"].values
+                y_prob = sub["y_prob"].values
 
-                # Log how many rows are excluded from MAPE
                 mape_excluded = int(np.sum(np.abs(y_true) < 1e-4))
-                if mape_excluded > 0:
-                    logger.debug(
-                        "  MAPE: %s split=%s h=%s excluded %d rows (|y_true| < 1e-4)",
-                        model, split, horizon, mape_excluded
-                    )
-
-                metrics = compute_all_metrics(y_true, y_pred)
+                metrics = compute_all_metrics(y_true, y_pred, y_lbl, y_prob)
                 records.append({
                     "split":          split,
                     "horizon":        horizon,
                     "model":          model,
+                    "pred_source":    sub["pred_source"].iloc[0],
                     "n":              len(sub),
                     "mape_excluded":  mape_excluded,
                     **metrics,
@@ -233,10 +259,16 @@ def aggregate_metrics(per_split_df: pd.DataFrame) -> pd.DataFrame:
             if sub.empty:
                 continue
 
-            row = {"horizon": horizon, "model": model, "n_splits": len(sub)}
-            for metric in ["MAE", "MSE", "RMSE", "MAPE", "R2"]:
-                row[f"{metric}_mean"] = round(sub[metric].mean(), 6)
-                row[f"{metric}_std"]  = round(sub[metric].std(),  6)
+            row = {
+                "horizon": horizon,
+                "model": model,
+                "n_splits": len(sub),
+                "pred_source": sub["pred_source"].iloc[0],
+            }
+            for metric in ["MAE", "MSE", "RMSE", "MAPE", "R2", "Brier", "LogLoss"]:
+                if metric in sub.columns:
+                    row[f"{metric}_mean"] = round(sub[metric].mean(), 6)
+                    row[f"{metric}_std"]  = round(sub[metric].std(),  6)
 
             records.append(row)
 
@@ -248,22 +280,24 @@ def aggregate_metrics(per_split_df: pd.DataFrame) -> pd.DataFrame:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def print_summary_table(agg_df: pd.DataFrame) -> None:
-    print("\n" + "=" * 75)
-    print("REGRESSION METRICS SUMMARY  (y_true=fwd_return, y_pred=y_prob-0.5)")
-    print("=" * 75)
+    print("\n" + "=" * 92)
+    print("REGRESSION & PROBABILITY METRICS SUMMARY")
+    print("=" * 92)
 
     for horizon in [1, 5]:
-        print(f"\n" + "-" * 75)
+        print(f"\n" + "-" * 92)
         print(f"  {horizon}-DAY HORIZON")
-        print("-" * 75)
-        print(f"  {'Model':<10} {'MAE':<10} {'MSE':<12} {'RMSE':<10} {'MAPE%':<10} {'R2':<10}")
-        print("  " + "-" * 63)
+        print("-" * 92)
+        print(f"  {'Model':<10} {'MAE':<10} {'MSE':<12} {'RMSE':<10} {'MAPE%':<10} {'R2':<10} {'Brier':<9} {'LogLoss':<9}")
+        print("  " + "-" * 84)
 
         sub = agg_df[agg_df["horizon"] == horizon].set_index("model")
         for model in MODEL_ORDER:
             if model not in sub.index:
                 continue
             r = sub.loc[model]
+            brier = f"{r['Brier_mean']:.4f}" if "Brier_mean" in r and pd.notna(r["Brier_mean"]) else "n/a"
+            ll    = f"{r['LogLoss_mean']:.4f}" if "LogLoss_mean" in r and pd.notna(r["LogLoss_mean"]) else "n/a"
             print(
                 f"  {model:<10}"
                 f"  {r['MAE_mean']:.5f}"
@@ -271,9 +305,11 @@ def print_summary_table(agg_df: pd.DataFrame) -> None:
                 f"  {r['RMSE_mean']:.5f}"
                 f"  {r['MAPE_mean']:>9.2f}"
                 f"  {r['R2_mean']:>9.4f}"
+                f"  {brier:>7}"
+                f"  {ll:>7}"
             )
 
-    print("\n" + "=" * 75 + "\n")
+    print("\n" + "=" * 92 + "\n")
 
 
 
