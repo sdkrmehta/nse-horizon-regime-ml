@@ -19,7 +19,7 @@ logistic_regression:
   C: 0.1               # Inverse regularization — conservative (L2)
   max_iter: 1000
   solver: "lbfgs"
-  class_weight: "balanced"
+  class_weight: null   # Match empirical class prior (consistent with XGB & Naive)
   random_state: 42
 
 # ─────────────────────────────────────────────
@@ -30,7 +30,7 @@ random_forest:
   max_depth: 6           # Shallow — avoids overfit on financial data
   min_samples_leaf: 50   # Large leaf size — regularization
   max_features: "sqrt"
-  class_weight: "balanced"
+  class_weight: null   # Match empirical class prior (consistent with XGB & Naive)
   n_jobs: -1
   random_state: 42
 
@@ -46,9 +46,9 @@ xgboost:
   min_child_weight: 50   # Analogous to min_samples_leaf
   reg_alpha: 0.1         # L1 regularization
   reg_lambda: 1.0        # L2 regularization
-  scale_pos_weight: 1    # Adjusted per split if imbalanced
+  early_stopping_rounds: 30  # Used with chronological purged internal val split
+  scale_pos_weight: 1
   eval_metric: "logloss"
-  use_label_encoder: false
   random_state: 42
   n_jobs: -1
 
