@@ -289,28 +289,37 @@ def backtest_per_regime(
     half_rt_cost: float,
     split_label: str,
 ) -> dict:
-    """Run separate backtest for each volatility regime."""
+    """Compute per-regime metrics on the CONTIGUOUS backtest return stream
+    (avoiding fake turnover jumps across non-adjacent regime dates)."""
     regime_col = REGIME_COL_MAP.get(split_label)
     if regime_col not in preds.columns:
-        # LSTM predictions use generic 'regime' column
         regime_col = "regime" if "regime" in preds.columns else None
-
     if regime_col is None:
         return {}
 
+    if horizon == 1:
+        _, gross_s, net_s = backtest_1d(preds, half_rt_cost)
+        ppy = TRADING_DAYS_PER_YEAR
+    else:
+        _, gross_s, net_s = backtest_5d(preds, half_rt_cost)
+        ppy = TRADING_DAYS_PER_YEAR / 5.0
+
+    # Assign each date its cross-sectional modal regime on that date ONLY (causal)
+    date_regime = (
+        preds.dropna(subset=[regime_col])
+        .groupby("Date")[regime_col]
+        .agg(lambda s: s.mode().iloc[0] if len(s.mode()) > 0 else np.nan)
+    )
+    reg_aligned = date_regime.reindex(net_s.index)
+
     result = {}
     for regime_id, regime_name in REGIME_NAMES.items():
-        mask = preds[regime_col] == regime_id
-        sub  = preds[mask]
-        if len(sub) < 10:
+        mask = reg_aligned == regime_id
+        if mask.sum() < 5:
             continue
-
-        if horizon == 1:
-            m, _, _ = backtest_1d(sub, half_rt_cost)
-        else:
-            m, _, _ = backtest_5d(sub, half_rt_cost)
-
-        for key, val in m.items():
+        gm = compute_portfolio_metrics(gross_s[mask], "gross", ppy)
+        nm = compute_portfolio_metrics(net_s[mask], "net", ppy)
+        for key, val in {**gm, **nm}.items():
             result[f"regime_{regime_name}_{key}"] = val
 
     return result
@@ -327,12 +336,12 @@ def main():
     exp_cfg, cost_cfg = load_configs()
     splits_cfg   = exp_cfg["walk_forward"]["splits"]
 
-    # Transaction cost: half round-trip (entry or exit)
-    rt_cost      = cost_cfg["round_trip_cost_pct"]           # 0.002 = 20 bps (root level)
+    # Transaction cost: corrected NSE equity delivery statutory RT (23 bps) + 5 bps slippage = 28 bps
+    rt_cost      = cost_cfg["round_trip_cost_pct"]           # 0.0023 = 23 bps statutory RT (both-side STT)
     slippage     = cost_cfg.get("slippage_bps", 5) / 10000  # 5 bps
-    half_rt_cost = (rt_cost + slippage) / 2                 # applied per leg
-    logger.info("Round-trip cost: %.1f bps | Slippage: %.0f bps | Half-RT: %.2f bps",
-                rt_cost * 10000, slippage * 10000, half_rt_cost * 10000)
+    half_rt_cost = (rt_cost + slippage) / 2                 # applied per unit one-way weight turnover
+    logger.info("Round-trip cost: %.1f bps | Slippage: %.0f bps | Effective RT: %.1f bps | Half-RT: %.2f bps",
+                rt_cost * 10000, slippage * 10000, (rt_cost + slippage) * 10000, half_rt_cost * 10000)
 
     # ── Load predictions ─────────────────────────────────────
     logger.info("Loading tabular ML model predictions...")

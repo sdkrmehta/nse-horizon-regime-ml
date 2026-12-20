@@ -1,0 +1,24 @@
+{
+  "n_base_models": 24,
+  "n_ic_tests": 96,
+  "ic_pass_nw_p05": 32,
+  "ic_pass_bh_q05": 18,
+  "ic_pass_bonf_05": 13,
+  "ic_pass_bh_by_h": {
+    "1": 18
+  },
+  "ew15_cagr_pct": 18.29,
+  "nsei_cagr_pct": 14.79,
+  "survivorship_gap_pp": 3.49,
+  "ew15_sharpe_rf0": 0.97,
+  "ew15_sharpe_rf6": 0.66,
+  "nsei_sharpe_rf0": 0.83,
+  "nsei_sharpe_rf6": 0.51,
+  "horizon_kendall_W": 0.4945,
+  "horizon_kendall_p": 0.0035,
+  "regime_het_p05_count": "2/60",
+  "dsr_ir_std_ann": 0.876,
+  "dsr_expected_max_ir_24": 1.734,
+  "dsr_expected_max_ir_124": 2.282,
+  "dsr_expected_max_ir_938": 2.835
+}

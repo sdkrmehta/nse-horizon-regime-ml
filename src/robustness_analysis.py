@@ -95,7 +95,7 @@ def build_period_arrays_5d(sub: pd.DataFrame):
 # ─────────────────────────────────────────────────────────────────────────────
 def cost_sensitivity(all_preds, splits_cfg):
     logger.info("=== A. Transaction Cost Sensitivity (total effective RT cost incl. slippage) ===")
-    COST_BPS = [0, 5, 10, 20, 25, 30, 50]
+    COST_BPS = [0, 5, 10, 20, 23, 25, 28, 30, 50]
 
     # Pre-build arrays for every (model, split, horizon) combo
     logger.info("  Pre-building signal/return arrays...")

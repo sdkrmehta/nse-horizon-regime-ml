@@ -1,46 +1,65 @@
-# Transaction Cost Assumptions — Fixed Before Observing Results
+# Transaction Cost Assumptions — Corrected Post-Audit for NSE Statutory Schedule
 # Project: Horizon- and Regime-Specific ML for Stock Return Prediction
 # Market: Indian Equity (NSE) exclusively
-# WARNING: These must NOT be changed after seeing trading results.
-# Based on typical Indian discount broker rates as of 2024.
+# Based on NSE Equity Delivery statutory schedule (Zerodha zero-brokerage &
+# standard discount-broker schedules, 2024–2025).
+#
+# AUDIT CORRECTION (2026-12-20):
+#   Earlier version charged STT (0.10%) on the SELL side only, giving an
+#   understated 13 bps zero-brokerage proxy. Under NSE Equity Delivery rules,
+#   STT of 0.10% applies on BOTH BUY and SELL legs (20.0 bps RT in STT alone).
 
 # ─────────────────────────────────────────────
-# Indian Market Transaction Cost Components
+# Indian Market Equity Delivery Cost Components
 # ─────────────────────────────────────────────
 costs:
-  # Brokerage (discount broker, e.g., Zerodha, Upstox)
-  brokerage_pct: 0.0003       # 0.03% per leg (buy or sell), capped at ₹20/order
+  # Brokerage (zero for retail equity delivery at discount brokers e.g. Zerodha;
+  # 0.03% per leg capped at INR 20/order for non-zero brokerage tiers)
+  brokerage_pct: 0.0               # Zero-brokerage equity delivery base case
+  brokerage_standard_pct: 0.0003   # 0.03% per leg (alternate retail tier)
 
-  # Securities Transaction Tax (STT) — levied on sell side only for equity delivery
-  stt_sell_pct: 0.001         # 0.10% on sell-side turnover
+  # Securities Transaction Tax (STT) — levied on BOTH buy AND sell for equity delivery
+  stt_buy_pct: 0.001               # 0.10% on buy-side turnover
+  stt_sell_pct: 0.001              # 0.10% on sell-side turnover
 
-  # Exchange transaction charges (NSE)
-  exchange_charge_pct: 0.0000325   # 0.00325% on turnover
+  # Exchange transaction charges (NSE, both legs; incl. historical/conservative rate)
+  exchange_charge_pct: 0.0000322   # 0.00322% per leg
 
-  # SEBI turnover fee
-  sebi_fee_pct: 0.000001      # 0.0001% on turnover
+  # NSE Investor Protection Fund Trust (IPFT) charge (both legs)
+  ipft_charge_pct: 0.000001        # 0.0001% per leg
 
-  # Stamp duty (buyer side only, varies by state; using national average)
-  stamp_duty_pct: 0.00015     # 0.015% on buy-side turnover
+  # SEBI turnover fee (both legs)
+  sebi_fee_pct: 0.000001           # 0.0001% per leg
 
-  # GST on brokerage + exchange charges (18%)
+  # Stamp duty (buyer side only, Indian Stamp Act uniform rate)
+  stamp_duty_pct: 0.00015          # 0.015% on buy-side turnover
+
+  # GST on taxable components (brokerage + exchange + SEBI + IPFT)
   gst_rate: 0.18
 
 # ─────────────────────────────────────────────
-# Round-Trip Cost Summary
+# Round-Trip Cost Summary (Equity Delivery)
 # ─────────────────────────────────────────────
-# Approximate round-trip (buy + sell) total cost:
-#   Buy leg:  brokerage(0.03%) + exchange(0.00325%) + SEBI(0.0001%) + stamp(0.015%) + GST on brokerage
-#   Sell leg: brokerage(0.03%) + STT(0.10%) + exchange(0.00325%) + SEBI(0.0001%) + GST on brokerage
+# Buy leg (zero brokerage):
+#   STT(10.00) + Stamp(1.50) + Exchange(0.322) + SEBI(0.01) + IPFT(0.01) + GST(0.062) = 11.90 bps
+# Sell leg (zero brokerage):
+#   STT(10.00) + Exchange(0.322) + SEBI(0.01) + IPFT(0.01) + GST(0.062) = 10.40 bps
+# Statutory round-trip total (zero brokerage, ex-DP & ex-slippage): ~22.3 bps -> 23 bps conservative
+# With 5 bps slippage: ~27.3 bps -> 28 bps conservative base case
 #
-# Conservative round-trip estimate used in backtesting:
-round_trip_cost_bps: 20       # 20 basis points = 0.20% round trip (conservative)
-round_trip_cost_pct: 0.002    # Derived from above
+# Note: Flat DP charge (~INR 15.34 incl. GST per scrip sold per day) is omitted
+#       here (negligible at institutional order sizes, material for tiny retail orders).
+statutory_rt_cost_bps: 23        # Zero-brokerage NSE delivery statutory RT (~22.3 bps rounded up)
+round_trip_cost_bps: 23          # Statutory base RT (ex-slippage)
+round_trip_cost_pct: 0.0023      # Derived from above
+effective_rt_cost_bps: 28        # Primary realistic equity delivery RT (23 bps + 5 bps slippage)
+futures_proxy_rt_cost_bps: 10    # Indicative NSE stock-futures RT for L/S sensitivity only
 
 # ─────────────────────────────────────────────
 # Additional Assumptions
 # ─────────────────────────────────────────────
-slippage_bps: 5               # 5 bps slippage assumption (mid-to-fill)
-market_impact_bps: 0          # Assumed negligible for large-cap stocks
-position_size: "equal_weight" # Equal weighting across all held positions
-max_positions: 15             # Maximum simultaneous positions (= universe size)
+slippage_bps: 5                  # 5 bps total round-trip slippage assumption (mid-to-fill)
+market_impact_bps: 0             # Assumed negligible for liquid large-cap stocks
+risk_free_rate_annual: 0.06      # 6.0% p.a. India T-bill / LIQUIDBEES reference rate
+position_size: "equal_weight"    # Equal weighting across all held positions
+max_positions: 15                # Maximum simultaneous positions (= universe size)

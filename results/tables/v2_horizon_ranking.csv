@@ -1,0 +1,8 @@
+comparison,stat,chi2,p_value
+ALL_4_HORIZONS_KENDALL_W,0.4945,45.49,0.0035
+Spearman_1d_vs_5d,0.2791,,0.1865
+Spearman_1d_vs_10d,-0.1348,,0.53
+Spearman_1d_vs_20d,0.3635,,0.0808
+Spearman_5d_vs_10d,0.574,,0.0034
+Spearman_5d_vs_20d,0.5704,,0.0036
+Spearman_10d_vs_20d,0.304,,0.1487

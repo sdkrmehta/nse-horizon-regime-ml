@@ -119,18 +119,29 @@ def _log_loss(y_true_label: np.ndarray, y_prob: np.ndarray) -> float:
     return float(-np.mean(y_true_label * np.log(p) + (1.0 - y_true_label) * np.log(1.0 - p)))
 
 
+def _ece(y_true_label: np.ndarray, y_prob: np.ndarray, n_bins: int = 10) -> float:
+    """Expected Calibration Error (equal-width bins in [0, 1])."""
+    bins = np.linspace(0.0, 1.0, n_bins + 1)
+    ece_val = 0.0
+    n = len(y_true_label)
+    if n == 0:
+        return np.nan
+    for i in range(n_bins):
+        lo, hi = bins[i], bins[i + 1]
+        m = (y_prob >= lo) & (y_prob <= hi if i == n_bins - 1 else y_prob < hi)
+        if m.sum() > 0:
+            ece_val += (m.sum() / n) * abs(float(y_true_label[m].mean()) - float(y_prob[m].mean()))
+    return float(ece_val)
+
+
 def compute_all_metrics(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     y_true_label: np.ndarray | None = None,
     y_prob: np.ndarray | None = None,
 ) -> dict:
-    """Return dict with MAE, MSE, RMSE, MAPE, R², plus proper Brier / LogLoss.
-
-    NOTE: When models are binary classifiers without a calibrated return forecast,
-    y_pred = y_prob - 0.5 is NOT on the same variance scale as actual returns;
-    use Brier / LogLoss to judge classifier probability quality.
-    """
+    """Return proper probabilistic calibration metrics (Brier, BSS, LogLoss, LLSS, ECE)
+    plus deprecated return-space proxy metrics (MAE/MSE/RMSE/MAPE/R2) for backward compat."""
     out = {
         "MAE":  round(_mae(y_true, y_pred),  6),
         "MSE":  round(_mse(y_true, y_pred),  8),
@@ -139,8 +150,18 @@ def compute_all_metrics(
         "R2":   round(_r2(y_true, y_pred),   6),
     }
     if y_true_label is not None and y_prob is not None:
-        out["Brier"]   = round(_brier(y_true_label, y_prob), 6)
-        out["LogLoss"] = round(_log_loss(y_true_label, y_prob), 6)
+        brier = _brier(y_true_label, y_prob)
+        ll = _log_loss(y_true_label, y_prob)
+        p_base = float(np.mean(y_true_label))
+        brier_base = p_base * (1.0 - p_base)
+        p_bc = float(np.clip(p_base, 1e-15, 1.0 - 1e-15))
+        ll_base = -(p_base * np.log(p_bc) + (1.0 - p_base) * np.log(1.0 - p_bc))
+        out["Brier"] = round(brier, 6)
+        out["Brier_Skill"] = round(1.0 - brier / brier_base, 6) if brier_base > 0 else np.nan
+        out["LogLoss"] = round(ll, 6)
+        out["LogLoss_Skill"] = round(1.0 - ll / ll_base, 6) if ll_base > 0 else np.nan
+        out["ECE"] = round(_ece(y_true_label, y_prob, n_bins=10), 6)
+        out["BaseRate"] = round(p_base, 4)
     return out
 
 
@@ -265,7 +286,7 @@ def aggregate_metrics(per_split_df: pd.DataFrame) -> pd.DataFrame:
                 "n_splits": len(sub),
                 "pred_source": sub["pred_source"].iloc[0],
             }
-            for metric in ["MAE", "MSE", "RMSE", "MAPE", "R2", "Brier", "LogLoss"]:
+            for metric in ["MAE", "MSE", "RMSE", "MAPE", "R2", "Brier", "Brier_Skill", "LogLoss", "LogLoss_Skill", "ECE", "BaseRate"]:
                 if metric in sub.columns:
                     row[f"{metric}_mean"] = round(sub[metric].mean(), 6)
                     row[f"{metric}_std"]  = round(sub[metric].std(),  6)

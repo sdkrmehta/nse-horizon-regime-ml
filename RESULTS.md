@@ -1,11 +1,11 @@
 # Results & Insights Log
 
 > Comprehensive experimental results, validation audits, economic backtests, and feature explainability logs across all 11 research phases.  
-> **Status**: Phases 1–11 (Legacy Pre-Fix Baseline) + **Phase 12 (Audit Fixes & Notebook 05 Complete)** + **Phase 13 (Notebook 04 LSTM/GRU & Cross-Family Ensemble Complete)**  
-> **Market**: National Stock Exchange of India (NSE) | **Universe**: 15 Top Large Caps + Nifty 50
+> **Status**: Phases 1–11 (Legacy Pre-Fix Archive) + **Phases 12–14 (Upgraded v2 Suite)** + **Phase 15 (Post-Audit Re-Evaluation: Corrected 28 bps Costs, BH-FDR, DSR, `^NSEI` Survivorship Gap, v2 Regime/Horizon & RQ4 Ablation — Authoritative!)**  
+> **Market**: National Stock Exchange of India (NSE) | **Universe**: 15 Top Large Caps + Nifty 50 (`^NSEI`)
 
 > [!IMPORTANT]
-> **Audit Notice (2026-12):** Phases 5–11 below document the original **pre-fix** 44-feature run (`artifacts/kaggle/`). An audit subsequently identified and fixed: (1) unadjusted `High`/`Low` mixed with `Adj Close` (`williams_r_14` mean `−141.8`, min `−1241.0`), (2) raw INR/share-count proxies and raw `month`, (3) un-deduplicated `ALL_DATES` purge bugs on `h≥5`, (4) LSTM off-by-one sequence alignment & ticker-grouped validation split, (5) `backtest_5d` look-ahead `mode()` and `r/5` Sharpe/DD distortion, (6) `backtest_1d` turnover undercounting, and (7) missing slippage in `robustness_analysis.py`. See **[Phase 12](#phase-12-audit-fixes-upgraded-75-feature-pipeline--notebook-05-results)** for corrected baseline numbers and the new upgraded results.
+> **Audit Notice (2026-12):** Phases 5–11 below preserve the original **pre-fix** 44-feature logs (`artifacts/kaggle/`), and Phases 12–14 initially quoted `13/25 bps` zero-brokerage costs *before* correcting NSE equity delivery STT to **both buy and sell legs (`0.10%` each = `20 bps` RT STT alone)**. See **[Phase 15](#phase-15-post-audit-re-evaluation-corrected-28-bps-costs-bh-fdr-dsr--rq4-ablation)** and the updated Key Insights / RQ / Hypothesis verdicts at the bottom for the **authoritative, verified numbers** (`23 bps` statutory / **`28 bps` effective RT**, `rf = 6%`, BH-FDR across 96 tests, DSR, `^NSEI` benchmark, and direct RQ4 leakage ablation).
 
 ---
 
@@ -1006,47 +1006,97 @@ Merges 16 base models across Notebooks 04 + 05 + 06 (`OOS_ShrunkIC_Stack` & `OOS
 
 ---
 
-## Key Insights
+## Phase 15: Post-Audit Re-Evaluation (Corrected 28 bps Costs, BH-FDR, DSR & RQ4 Ablation)
+*Status: Completed — Authoritative verified tables in `results/tables/v2_*.csv`, `rq4_leakage_ablation.csv`, `backtest_results.csv`, `cost_sensitivity.csv`, and `regression_metrics.csv`; 300-DPI plots in `results/figures/` (`fig1`–`fig8`, `v2_fig1`–`v2_fig8`).*
 
-1. **NSE large-caps are efficiently priced**: All models are near-random (AUC 0.49–0.52). After leakage-controlled walk-forward validation, no model achieves statistically reliable directional edge.
+### A. Verified NSE Equity Delivery Cost Basis (`configs/costs.yaml`)
+- **Statutory delivery RT (`22.30 bps` → conservative `23 bps`):** STT `0.10%` **both** buy & sell (`20.0 bps` RT), stamp duty `0.015%` buy (`1.50 bps`), NSE exchange `0.00322%` per side, SEBI `0.0001%` per side, IPFT `0.0001%` per side, GST `18%` on exchange+SEBI+IPFT. Flat DP fee (~INR 15.34/scrip/sell-day) noted as small-account caveat.
+- **Primary effective RT:** `23 bps` statutory + `5 bps` slippage = **`28 bps` RT** (sensitivity: `23 / 28 / 35 bps`, cost sweep `0–50 bps`; futures-proxy L/S: `10 bps` RT). Excess Sharpe uses **`rf = 6.0%`** annualized.
 
-2. **Transaction costs destroy apparent ML alpha**: XGB is the best predictor (AUC 0.517) but after 20 bps round-trip costs, its 1d net CAGR (13%) falls behind the Naive baseline (18.3%) which barely turns over.
+### B. Track B Re-Evaluated at Corrected `28 bps` Effective RT (`results/tables/backtest_results.csv`, `cost_sensitivity.csv`)
 
-3. **Horizon fundamentally changes everything**: The top predictive feature for 1d (`return_2d`, mean-reversion) is near-bottom for 5d. The best 1d gross model (XGB) is mediocre on 5d. RF is 2nd-best 1d but worst on 5d (net -18.6%). Any production system must re-evaluate per horizon.
+| Horizon | Model | Gross (0 bps) | Net (23 bps) | **Net (28 bps)** | Net (50 bps) | LogLoss | Brier Skill | 10-bin ECE |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1d | Naive | 18.46% | 18.30% | **18.26%** | 18.11% | 16.7890 | −0.9461 | 0.4861 |
+| 1d | LogReg | 13.81% | −9.68% | **−14.10%** | −31.05% | 0.6945 | −0.0037 | 0.0219 |
+| 1d | RF | 24.53% | −3.63% | **−8.85%** | −28.66% | 0.6935 | −0.0016 | 0.0190 |
+| 1d | XGB | 26.36% | −1.38% | **−6.54%** | −26.23% | 0.6978 | −0.0098 | 0.0381 |
+| 1d | LSTM | 15.80% | 10.73% | **9.66%** | 5.06% | 0.6937 | −0.0020 | 0.0176 |
+| 5d | Naive | 18.66% | 18.50% | **18.46%** | 18.31% | 15.9080 | −0.8546 | 0.4606 |
+| 5d | LogReg | 8.65% | 2.94% | **1.74%** | −3.37% | 0.6967 | −0.0138 | 0.0527 |
+| 5d | RF | 13.16% | 6.90% | **5.58%** | −0.01% | 0.6948 | −0.0101 | 0.0501 |
+| 5d | XGB | 18.60% | 13.87% | **12.87%** | 8.56% | 0.7027 | −0.0242 | 0.0596 |
+| 5d | LSTM | 19.01% | 17.21% | **16.82%** | 15.13% | 0.6944 | −0.0091 | 0.0251 |
 
-4. **Regime-routing adds value vs XGB but not vs Naive**: Regime-conditional selection beats XGB global by +5.5 pp but misses Naive by -1.5 pp. NSE Naive drift (53.8% up-days on 5d) is too strong to beat economically.
+- Track B regime-conditional routing (`28 bps`, splits 2–6): mean `cond_cagr = 11.27%` (`+20.60 pp` vs global XGB, `−6.34 pp` vs global Naive).
+- Clean 36-feature SHAP (`results/tables/explainability_summary.json`): `1d W = 0.5090 (r = 0.4284)`, `5d W = 0.5355 (r = 0.4131)`; cross-regime Spearman `r = 0.8450–0.9539` (1d) and `0.9158–0.9719` (5d).
 
-5. **Feature rankings are remarkably stable**: Kendall's W ≥ 0.82 (p < 0.001) across 6 training windows and Spearman r ≥ 0.91 across regimes. The same 44 features learned in 2015 are still the most informative in 2025 — regime-specific feature engineering is not warranted.
+### C. Track A (v2) Statistical Audit (`results/tables/v2_ic_stats_hac_fdr.csv`, `v2_paired_tests.csv`, `v2_strategy_audit.csv`)
+- **Multiple testing (24 base models × 4 horizons = 96 tests, NW-HAC):** `32/96` pass `nw_p < 0.05`, **`18/96` pass BH-FDR `q < 0.05` (ALL 18 at `1d`, `0/72` at `5d/10d/20d`)**, `13/96` pass Bonferroni (`1d XGB_Rank_CS = +0.0365, NW t = +5.00, q = 5.6e-5`).
+- **Paired NW tests:** `XGB_Rank_CS` beats `Reversal2d` at `1d` (`+0.0182, p = 0.0043`); `RF_Raw` beats `Reversal2d` at `1d` (`+0.0154, p = 0.0066`); `XGB_Cls_Raw` (75) vs `XGB_Cls_Base36` (35) is **not significant** (`p = 0.57–0.98`); `XGB_Rank_CS` vs `Ridge_CS` is **not significant** (`p = 0.065–0.735`); controlled ResMLP loss A/B (`IC+ListNet − Huber`) is significant only at `5d` (`+0.0103, p = 0.0273`).
+- **Survivorship gap (`2020-01-01` to `2025-06-26`, `n = 1,359`):** `EW-15 = 18.29%` (`Sh0 = 0.97`, `Sh6 = 0.66`, `DD = −37.60%`) vs `^NSEI = 14.79%` (`Sh0 = 0.83`, `Sh6 = 0.51`, `DD = −38.44%`) → **`+3.49 pp/yr`**.
+- **28 bps RT trading audit (tie-fair, date-matched `EW-15`):**
+  - `10d LSTM_Huber_CS Top5Tr20`: `21.15%` (`Sh0 = 1.07, Sh6 = 0.77, α = +2.73%, NW t = +1.14, style_α = +2.37% [t = +1.02]`)
+  - `10d RF_Raw Top5Tr20`: `20.93%` (`Sh0 = 1.05, Sh6 = 0.75, α = +2.64%, NW t = +1.12, dynamic_add = +6.55 pp`)
+  - `20d XGB_Cls_Base36 Top5Tr20`: `21.17%` (`Sh0 = 1.06, Sh6 = 0.76, α = +2.94%, NW t = +1.36`)
+  - `5d SuperEns_Core3 Top5Tr20`: `20.34%` (`Sh0 = 1.04, Sh6 = 0.74, α = +2.17%, NW t = +1.14`)
+  - `10d LSTM_Huber_CS VolTg6`: `19.90%` (`Sh0 = 1.29, Sh6 = 0.89, DD = −22.50%, α vs EW+VolTg = +2.69%, NW t = +1.29, style_α = +3.68% [t = +1.34]`)
+  - `1d Ensemble_CS EW_Pos (173×/yr)`: **`−5.01%`** net
+  - **DSR:** Full 294-strategy `28 bps` pool (`std_ann = 0.876`, `E[max IR | 24] = 1.734`) → **`DSR ≤ 0.004`** (`0.000` at `N=124, 938`). Apples-to-apples `Top5_Tranche_20d`-only sensitivity (`n = 56`, `std_ann = 0.387`, `E[max IR | 24] = 0.766`) → **`DSR ≤ 0.247`** (`0.161` at `N=56`, `0.107` at `N=124`).
+- **v2 Regime & Horizon (`v2_regime_analysis.csv`, `v2_horizon_ranking.csv`, `v2_regime_conditional_routing.csv`):**
+  - Cochran `Q` heterogeneity across Low/Med/High vol: **`2/60`** pass `p < 0.05` (below 5% chance rate), confounded with calendar year (`2020 = 66.6%` High, `2023 = 77.6%` Low).
+  - Causal v2 routing (`28 bps`, splits 2–6): `1d: 15.97%` (`+2.66 pp` vs RF), `5d: 17.82%` (`+1.21 pp`), `10d: 19.11%` (`−1.39 pp`), `20d: 18.84%` (`−0.28 pp`); `NW t ≤ +0.79` vs EW.
+  - Horizon concordance (24 models × 4 horizons): **`Kendall's W = 0.4945 (χ² = 45.49, p = 0.0035)`** (`5d vs 10d ρ = 0.574`, `5d vs 20d ρ = 0.570`, `1d vs 10d ρ = −0.135`).
 
-6. **LSTM is accidentally competitive on 5d**: Its UP-bias (recall 0.65–0.98) aligns with NSE's bullish drift. Net CAGR 18.0% on 5d — but this is a structural bias, not genuine pattern learning.
+### D. Direct RQ4 Empirical Leakage Ablation (`results/tables/rq4_leakage_ablation.csv`, 75 Features)
 
-7. **Regression metrics confirm near-random classifiers**: After audit correction (y_pred = y_prob − 0.5), R² ranges from −0.71 (LogReg 5d) to −1024.5 (Naive 1d). All values are deeply negative, confirming that direction-classifiers carry no linear information about return magnitude. MAPE (355%–16,000%) is large because daily returns are often < 1% — any directional signal produces large percentage error vs tiny actual returns.
+| Horizon | Model | Random 5-Fold AUC | Unpurged WF AUC | Clean Purged+Embargo AUC | `Rand − Clean` | `Unp − Clean` |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| 1d | LogReg_Raw / RF_Raw / XGB_Cls_Raw | 0.5227 / 0.5412 / 0.5598 | 0.5093 / 0.5163 / 0.5186 | 0.5098 / 0.5157 / 0.5208 | +0.0129 / +0.0255 / +0.0390 | −0.0005 / +0.0006 / −0.0022 |
+| 5d | LogReg_Raw / RF_Raw / XGB_Cls_Raw | 0.5368 / 0.5898 / 0.6177 | 0.5008 / 0.5157 / 0.5208 | 0.5009 / 0.5133 / 0.5217 | +0.0359 / +0.0765 / +0.0960 | −0.0001 / +0.0024 / −0.0009 |
+| 10d | LogReg_Raw / RF_Raw / XGB_Cls_Raw | 0.5566 / 0.6169 / 0.6464 | 0.5077 / 0.5178 / 0.5262 | 0.5094 / 0.5157 / 0.5251 | +0.0472 / +0.1012 / +0.1213 | −0.0017 / +0.0021 / +0.0011 |
+| 20d | LogReg_Raw / RF_Raw / XGB_Cls_Raw | 0.5756 / 0.6386 / 0.6642 | 0.5227 / 0.5205 / 0.5362 | 0.5300 / 0.5181 / 0.5268 | **+0.0456 / +0.1205 / +0.1374** | −0.0073 / +0.0024 / **+0.0094** |
 
-8. **Negative result is a valid scientific finding**: The primary answer to the research question is that no ML model consistently beats the low-turnover Naive baseline on NSE after realistic costs. This is consistent with semi-strong market efficiency for liquid large-caps.
+### E. Rebuilt Figures & Code Patches
+- **Patched locally:** `configs/costs.yaml`, `requirements.txt`, `src/train_upgraded_models.py` + `notebooks/05_upgraded_tabular_kaggle.ipynb` *(existing NB05 Kaggle CSVs predate patch)*, `src/portfolio_backtest.py`, `src/robustness_analysis.py`, `src/regression_metrics.py`, `src/strategy_optimizer.py`, `src/cross_family_ensemble.py`, `src/mega_ensemble_stacking.py`, `src/report_generator.py`, `build_html_report.py`.
+- **New:** `src/v2_comprehensive_analysis.py`, `src/rq4_leakage_ablation.py`, `paper/references.bib`, `paper/manuscript.tex`, `v2_fig7_regime_analysis.png`, `v2_fig8_rq4_leakage_ablation.png`.
 
 ---
 
-## Research Question Answers
+## Key Insights (Updated Post-Audit)
 
-| RQ | Question | Answer | Evidence |
-|----|----------|--------|----------|
-| RQ1 | Does model performance differ across regimes? | **Yes** — regime drives AUC and accuracy significantly | Phase 5: High vol → Naive favoured; 2020 COVID split RF dominates |
-| RQ2 | Does model ranking change between horizons? | **Yes** — complete rank reversal | RF best 1d gross; worst 5d. XGB best AUC; worst 5d net CAGR |
-| RQ3 | Does regime-conditional choice help? | **Partially** — beats global XGB (+5.5 pp), not Naive (-1.5 pp) | Phase 8: regime routing picks Naive for Low/High vol |
-| RQ4 | Does leakage control change performance? | **Yes** — not measured directly, but robustness shows high CV (6%) for unstable models | Phase 8: prediction stability table |
-| RQ5 | Does prediction quality = trading quality? | **No** — rank reversal confirmed | XGB AUC rank 1, Net CAGR rank 4; Naive AUC rank 5, Net CAGR rank 1 |
-| RQ6 | Are features stable across regimes? | **Yes** — strongly stable | Kendall's W ≥ 0.82 (p<0.001); regime Spearman r ≥ 0.91 |
+1. **Short-horizon 1d cross-sectional signal is statistically real:** `18/96` base tests pass BH-FDR `q < 0.05` (ALL at `1d`; top `XGB_Rank_CS = +0.0365, NW t = +5.00, q = 5.6e-5`), and `XGB_Rank_CS` / `RF_Raw` beat `Reversal2d` significantly (`p = 0.0043` / `0.0066`).
+2. **Multi-day signals fail FDR correction:** `0/72` tests at `5d/10d/20d` survive BH-FDR `q < 0.05`, and `XGB_Cls_Raw` (75 feat) shows no significant lift over `XGB_Cls_Base36` (35 feat) (`p = 0.57–0.98`).
+3. **Both-side STT delivery costs destroy daily rebalancing:** At corrected **`28 bps` effective RT** (`23 bps` statutory + `5 bps` slippage), `1d Ensemble_CS EW_Pos` loses `−5.01%` net, Track B `1d XGB` falls from `26.36%` gross to `−6.54%` net. Staggered 20-day tranches rescue top models to `20.34–21.17%` net CAGR.
+4. **No statistically significant post-cost alpha:** Best `28 bps` excess vs date-matched `EW-15` is `NW t = +1.36` (`style_α NW t ≤ +1.34`), and DSR is `≤ 0.004` on the full 294-strategy grid (`≤ 0.247` even on the `Top5_Tranche_20d`-only subset).
+5. **Survivorship gap is huge (`+3.49 pp/yr`):** `EW-15` survivors (`18.29%`) beat `^NSEI` (`14.79%`) over 2020–2025 H1, underscoring the need for point-in-time Nifty 100/200 data including delisted stocks.
+6. **Random CV severely inflates estimates:** Direct RQ4 ablation proves random 5-fold CV inflates ROC-AUC by `+0.0129` to **`+0.1374`** (`20d XGB: 0.6642 → 0.5268`), while purging removes `+0.0094` boundary AUC at `20d`.
+7. **Regime heterogeneity is weak and confounded:** Only `2/60` v2 Cochran `Q` tests pass `p < 0.05` (below chance), and regime labels track calendar year (`2020 = 66.6%` High, `2023 = 77.6%` Low).
+8. **SHAP stability is moderate after removing raw `month` & INR proxies:** Clean 36-feature SHAP gives `1d W = 0.5090`, `5d W = 0.5355` (`p < 0.001`), regime `r = 0.845–0.972`.
 
 ---
 
-## Hypothesis Test Results
+## Research Question Answers (Authoritative Post-Audit)
 
-| H | Statement | Result | Evidence |
-|---|-----------|--------|----------|
-| H1 | Performance differs across market regimes | **Confirmed** | RF net CAGR 2020: +38% vs +13% global avg; High vol → Naive accuracy rises |
-| H2 | Model ranking changes between horizons | **Confirmed** | AUC rank: XGB>RF>LR>LSTM>Naive; Net CAGR rank reversal on 5d: Naive>LSTM>XGB>RF |
-| H3 | Regime-aware selection improves vs global | **Partially** | Beats XGB global +5.5 pp; misses Naive by -1.5 pp (Phase 8) |
-| H4 | Best predictor ≠ best trader after costs | **Confirmed** | XGB: AUC #1 but Net CAGR #4 (1d). Naive: AUC #5 but Net CAGR #1 (Phase 7) |
-| H5 | Leakage control produces conservative estimates | **Confirmed** | High-CV models (RF/LR on 5d: CV 6%) show estimates change materially across splits; XGB most stable (CV 1.5%) (Phase 8) |
+| RQ | Question | Verdict | Verified Evidence |
+|----|----------|---------|-------------------|
+| RQ1 | Does model performance differ across regimes? | **Not Confirmed (Weak / Confounded)** | v2 Cochran Q `p < 0.05`: `2/60` (below 5% null); year confounding (`2020` 67% High, `2023` 78% Low) |
+| RQ2 | Does model ranking change between horizons? | **Partially Confirmed** | Track B reversed under pre-fix costs; v2 24-model `Kendall's W = 0.4945 (p = 0.0035)`; `1d vs 10d ρ = −0.135` |
+| RQ3 | Does regime-conditional choice help? | **Mixed / Inconclusive** | v2 routing (`28 bps`): beats RF at `1d/5d` (`+2.66/+1.21 pp`), trails RF at `10d/20d` (`−1.39/−0.28 pp`); `NW t ≤ +0.79` vs EW |
+| RQ4 | Does leakage control change performance? | **Strongly Confirmed** | Random 5-Fold CV inflates AUC `+0.0129`–`+0.1374` (`20d XGB: 0.6642 → 0.5268`); purge cuts `+0.0094` at `20d` |
+| RQ5 | Does prediction quality = trading quality? | **Strongly Confirmed** | `1d`: `18/24` BH-FDR ICs yet daily trading loses `−5.01%`; `10d/20d`: `0` FDR ICs yet `20.9–21.2%` CAGR via tranches |
+| RQ6 | Are features stable across regimes/splits? | **Moderately Confirmed** | Clean 36-feat SHAP: `1d W = 0.5090`, `5d W = 0.5355` (`p < 0.001`); regime `r = 0.845–0.972` |
+
+---
+
+## Hypothesis Test Results (Authoritative Post-Audit)
+
+| H | Statement | Verdict | Verified Evidence |
+|---|-----------|---------|-------------------|
+| H1 | Performance differs across market regimes | **Not Confirmed** | v2 Cochran Q `p < 0.05`: `2/60`; severe year confounding |
+| H2 | Model ranking changes between horizons | **Partially Confirmed** | Moderate concordance (`W = 0.4945, p = 0.0035`); `5d–10d/20d ρ ≈ 0.57`, `1d–10d ρ = −0.135` |
+| H3 | Regime-aware selection improves vs global | **Mixed / Inconclusive** | Beats RF at `1d/5d`, trails RF at `10d/20d`; Track B `11.27%` beats XGB (`+20.60 pp`), trails Naive (`−6.34 pp`) |
+| H4 | Best predictor ≠ best trader after costs | **Strongly Confirmed** | `1d` daily rebalancing destroys top-IC signals at `28 bps` RT; Track B `1d XGB` falls `26.36% → −6.54%` |
+| H5 | Leakage control yields conservative estimates | **Strongly Confirmed** | Direct RQ4 ablation: Random 5-Fold inflates AUC by up to `+0.1374` and CS-IC by up to `+0.0886` |
 
 ---

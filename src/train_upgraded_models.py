@@ -169,35 +169,37 @@ def run_split_horizon(
     gap_days = ts_idx - tr_idx
     assert gap_days >= horizon + 1 + EMBARGO_DAYS, f"{label} h={horizon}: gap={gap_days}"
 
-    # Causal trailing-vol scaling for regression targets (stabilizes variance across regimes)
-    def vol_scaled_target(dframe: pd.DataFrame) -> np.ndarray:
-        v = dframe["realized_vol_20d"].fillna(dframe["realized_vol_20d"].median()).values
-        period_vol = np.maximum(v / np.sqrt(252.0 / horizon), 0.005)
-        return np.clip(dframe[cs_col].values / period_vol, -4.0, 4.0)
-
-    # Fit scalers on training data only
-    scaler_all = StandardScaler()
-    X_tr_all = scaler_all.fit_transform(clean(df_train[feature_cols].values))
-    X_te_all = scaler_all.transform(clean(df_test[feature_cols].values))
-
-    # Median-impute NaNs after train-only scaling is 0.0 (equivalent to training mean)
-    scaler_b36 = StandardScaler()
-    X_tr_b36 = scaler_b36.fit_transform(clean(df_train[base36_cols].values))
-    X_te_b36 = scaler_b36.transform(clean(df_test[base36_cols].values))
-
-    # Chronological purged internal validation split for early stopping
+    # Chronological purged internal validation split for early stopping & fair parity
     inner_tr, inner_va = get_internal_val_split(df_train, horizon)
     inner_tr = inner_tr.sort_values(["Date", "Ticker"]).reset_index(drop=True)
     inner_va = inner_va.sort_values(["Date", "Ticker"]).reset_index(drop=True)
 
-    X_itr_all = scaler_all.transform(clean(inner_tr[feature_cols].values))
-    X_iva_all = scaler_all.transform(clean(inner_va[feature_cols].values))
-    X_itr_b36 = scaler_b36.transform(clean(inner_tr[base36_cols].values))
-    X_iva_b36 = scaler_b36.transform(clean(inner_va[base36_cols].values))
+    # Fit median imputer + scalers STRICTLY on inner_tr (zero inner_va or test leakage)
+    def fit_transform_median_scaler(cols: list[str]):
+        raw_itr = inner_tr[cols].replace([np.inf, -np.inf], np.nan).values
+        meds = np.nanmedian(raw_itr, axis=0)
+        meds = np.where(np.isfinite(meds), meds, 0.0)
+        def _imp(dframe: pd.DataFrame) -> np.ndarray:
+            arr = dframe[cols].replace([np.inf, -np.inf], np.nan).values
+            return np.where(np.isfinite(arr), arr, meds)
+        sc = StandardScaler()
+        x_itr = np.clip(sc.fit_transform(_imp(inner_tr)), -5.0, 5.0)
+        x_iva = np.clip(sc.transform(_imp(inner_va)), -5.0, 5.0)
+        x_te = np.clip(sc.transform(_imp(df_test)), -5.0, 5.0)
+        return x_itr, x_iva, x_te
 
-    y_tr_raw = df_train[y_raw_col].values.astype(int)
-    y_tr_cs = df_train[y_cs_col].values.astype(int)
-    y_tr_cs_z = vol_scaled_target(df_train)
+    X_itr_all, X_iva_all, X_te_all = fit_transform_median_scaler(feature_cols)
+    X_itr_b36, X_iva_b36, X_te_b36 = fit_transform_median_scaler(base36_cols)
+
+    # Causal trailing-vol scaling for regression targets (median fit strictly on inner_tr)
+    rv_med_tr = float(np.nanmedian(inner_tr["realized_vol_20d"].values))
+    if not np.isfinite(rv_med_tr):
+        rv_med_tr = 0.25
+
+    def vol_scaled_target(dframe: pd.DataFrame) -> np.ndarray:
+        v = dframe["realized_vol_20d"].fillna(rv_med_tr).values
+        period_vol = np.maximum(v / np.sqrt(252.0 / horizon), 0.005)
+        return np.clip(dframe[cs_col].values / period_vol, -4.0, 4.0)
 
     y_itr_raw = inner_tr[y_raw_col].values.astype(int)
     y_iva_raw = inner_va[y_raw_col].values.astype(int)
@@ -231,29 +233,29 @@ def run_split_horizon(
     mom_score = clean(df_test["return_20d"].values)
     model_outputs["Mom20d"] = (mom_score, np.full(len(df_test), np.nan), (mom_score > 0).astype(int))
 
-    # 3. Ridge regression on vol-scaled cross-sectional excess return (very low variance!)
+    # 3. Ridge regression on vol-scaled CS excess return (fit on inner_tr for parity with GBDT/NN)
     ridge = Ridge(alpha=5000.0, random_state=RANDOM_SEED)
-    ridge.fit(X_tr_all, y_tr_cs_z)
+    ridge.fit(X_itr_all, y_itr_cs_z)
     p_ridge = ridge.predict(X_te_all)
     model_outputs["Ridge_CS"] = (p_ridge, np.full(len(df_test), np.nan), (p_ridge > 0).astype(int))
 
-    # 4. Logistic Regression (raw & CS, no forced balanced weights)
+    # 4. Logistic Regression (raw & CS, fit on inner_tr for parity with GBDT/NN)
     lr_raw = LogisticRegression(C=0.05, max_iter=1000, solver="lbfgs", random_state=RANDOM_SEED)
-    lr_raw.fit(X_tr_all, y_tr_raw)
+    lr_raw.fit(X_itr_all, y_itr_raw)
     pr = lr_raw.predict_proba(X_te_all)[:, 1]
     model_outputs["LogReg_Raw"] = (pr - 0.5, pr, (pr >= 0.5).astype(int))
 
     lr_cs = LogisticRegression(C=0.05, max_iter=1000, solver="lbfgs", random_state=RANDOM_SEED)
-    lr_cs.fit(X_tr_all, y_tr_cs)
+    lr_cs.fit(X_itr_all, y_itr_cs)
     pr = lr_cs.predict_proba(X_te_all)[:, 1]
     model_outputs["LogReg_CS"] = (pr - 0.5, pr, (pr >= 0.5).astype(int))
 
-    # 5. Shallow Random Forest (raw, no forced balanced weights)
+    # 5. Shallow Random Forest (raw, fit on inner_tr for parity with GBDT/NN)
     rf_raw = RandomForestClassifier(
         n_estimators=300, max_depth=5, min_samples_leaf=80,
         max_features="sqrt", n_jobs=-1, random_state=RANDOM_SEED,
     )
-    rf_raw.fit(X_tr_all, y_tr_raw)
+    rf_raw.fit(X_itr_all, y_itr_raw)
     pr = rf_raw.predict_proba(X_te_all)[:, 1]
     model_outputs["RF_Raw"] = (pr - 0.5, pr, (pr >= 0.5).astype(int))
 
@@ -301,7 +303,9 @@ def run_split_horizon(
         eval_set=[(X_iva_all, rel_iva)], eval_group=[grp_iva], verbose=False,
     )
     pred = xgb_rnk.predict(X_te_all)
-    model_outputs["XGB_Rank_CS"] = (pred, np.full(len(df_test), np.nan), (pred > np.median(pred)).astype(int))
+    # Causal per-date cross-sectional median binarization (no full-test-year median leak)
+    pred_cs_dir = (make_cs_rank_frame(df_test, pred) > 0.0).astype(int).values
+    model_outputs["XGB_Rank_CS"] = (pred, np.full(len(df_test), np.nan), pred_cs_dir)
 
     # 10. LightGBM Classifier & Huber Regressor (leaf-wise GBDT diversity)
     lgb_base = dict(

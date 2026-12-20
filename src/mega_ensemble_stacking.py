@@ -103,13 +103,19 @@ def newey_west_t_stat(series: np.ndarray, max_lag: int | None = None) -> float:
     return float(mu / se)
 
 
-def compute_portfolio_metrics(net_ret: pd.Series, turnover: pd.Series, ew_ret: pd.Series) -> dict:
+def compute_portfolio_metrics(
+    net_ret: pd.Series,
+    turnover: pd.Series,
+    ew_ret: pd.Series,
+    rf_annual: float = 0.06,
+) -> dict:
     r = net_ret.dropna()
     n_years = len(r) / TRADING_DAYS
     cum = float((1.0 + r).prod() - 1.0)
     cagr = (1.0 + cum) ** (1.0 / max(n_years, 1.0 / TRADING_DAYS)) - 1.0
     vol = float(r.std() * np.sqrt(TRADING_DAYS))
     sharpe = float(r.mean() * TRADING_DAYS / vol) if vol > 0 else 0.0
+    sharpe_rf6 = float((r.mean() * TRADING_DAYS - rf_annual) / vol) if vol > 0 else 0.0
     eq = (1.0 + r).cumprod()
     mdd = float((eq / eq.cummax() - 1.0).min())
 
@@ -121,6 +127,7 @@ def compute_portfolio_metrics(net_ret: pd.Series, turnover: pd.Series, ew_ret: p
     return {
         "cagr_pct": round(cagr * 100, 2),
         "sharpe": round(sharpe, 2),
+        "sharpe_rf6": round(sharpe_rf6, 2),
         "max_dd_pct": round(mdd * 100, 2),
         "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
         "ann_alpha_pct": round(ann_alpha * 100, 2),
@@ -274,16 +281,22 @@ def main():
         for ens_name, members in fixed_ensembles.items():
             wide[ens_name] = rk[members].mean(axis=1).values
 
-        # Strict causal expanding-OOS stacking across splits 1..k-1 -> predict split k
+        # Strict causal expanding-OOS stacking across splits 1..k-1 (PURGED by h+1 trading days!) -> predict split k
+        uniq_h_dates = np.sort(wide["Date"].unique())
         for stack_name, method in [("OOS_ShrunkIC_Stack", "shrunk_ic"), ("OOS_PosRidge_Stack", "pos_ridge")]:
             oof_scores = np.zeros(len(wide), dtype=np.float64)
             for idx_s, sp in enumerate(splits):
                 cur_mask = (wide["split"] == sp).values
-                past_df = rk[rk["split"].isin(splits[:idx_s])]
+                cur_start = pd.Timestamp(wide.loc[cur_mask, "Date"].min())
+                ts_pos = int(np.searchsorted(uniq_h_dates, np.datetime64(cur_start), side="left"))
+                purge_pos = max(ts_pos - h - 1, 0)
+                purge_dt = pd.Timestamp(uniq_h_dates[purge_pos]) if idx_s > 0 else pd.Timestamp("1900-01-01")
+                past_df = rk[rk["split"].isin(splits[:idx_s]) & (rk["Date"] <= purge_dt)]
                 w = fit_oos_weights(past_df, all_core, method=method, shrink_eq=0.5, ridge_alpha=5000.0)
                 oof_scores[cur_mask] = rk.loc[cur_mask, all_core].values @ w
                 weight_rows.append({
                     "horizon": h, "split": sp, "method": stack_name,
+                    "past_max_date": str(past_df["Date"].max().date()) if not past_df.empty else "",
                     **{m: round(float(wt), 4) for m, wt in zip(all_core, w)},
                 })
             wide[stack_name] = oof_scores
@@ -352,8 +365,9 @@ def main():
             sel5 = spiv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
             w_top5_tr20 = sel5.div(sel5.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
             mv = mkt_vol_all.reindex(w_top5_tr20.index).ffill()
-            scale = np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0)
-            w_top5_vt = w_top5_tr20.mul(pd.Series(scale, index=w_top5_tr20.index), axis=0)
+            scale_s = pd.Series(np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0), index=w_top5_tr20.index)
+            w_top5_vt = w_top5_tr20.mul(scale_s, axis=0)
+            w_ew_vt = pd.DataFrame(1.0 / len(w_top5_tr20.columns), index=w_top5_tr20.index, columns=w_top5_tr20.columns).mul(scale_s, axis=0)
 
             rk_p = spiv.rank(axis=1, pct=True).fillna(0.5)
             raw_ct = 0.3 + 1.4 * rk_p
@@ -363,16 +377,23 @@ def main():
             w_ls = (0.5 * sel5.div(sel5.sum(axis=1), axis=0) - 0.5 * lo5.div(lo5.sum(axis=1), axis=0)).rolling(20, min_periods=1).mean()
 
             for rule, w, cases in [
-                ("Top5_Tranche_20d", w_top5_tr20, [(13.0, 0.0), (25.0, 0.0)]),
-                ("Top5_Tr20_VolTg", w_top5_vt, [(13.0, CASH_RATE_DAILY_6PCT), (25.0, 0.0)]),
-                ("CoreTilt_Tr20", w_ct, [(13.0, 0.0)]),
+                ("Top5_Tranche_20d", w_top5_tr20, [(23.0, 0.0), (28.0, 0.0), (35.0, 0.0)]),
+                ("Top5_Tr20_VolTg", w_top5_vt, [(23.0, CASH_RATE_DAILY_6PCT), (28.0, 0.0), (28.0, CASH_RATE_DAILY_6PCT)]),
+                ("CoreTilt_Tr20", w_ct, [(23.0, 0.0), (28.0, 0.0)]),
                 ("LS_Top5Bot5_Tr20", w_ls, [(10.0, 0.0)]),
             ]:
                 for rt_bps, c_day in cases:
                     net, turn = simulate_weights(w, r1_all, rt_bps, c_day)
-                    fm = compute_portfolio_metrics(net, turn, ew_oos)
-                    dm = compute_portfolio_metrics(net[net.index < "2025-01-01"], turn[net.index < "2025-01-01"], ew_20_24)
-                    hm = compute_portfolio_metrics(net[net.index >= "2025-01-01"], turn[net.index >= "2025-01-01"], ew_25h1)
+                    # Use date-matched (and vol-targeted/cash-matched for VolTg) EW-15 benchmark
+                    if rule == "Top5_Tr20_VolTg":
+                        ew_h, _ = simulate_weights(w_ew_vt, r1_all, 0.0, c_day)
+                    else:
+                        ew_h = ew_oos.reindex(w.index).fillna(0.0)
+                    ew_h_dev = ew_h[ew_h.index < pd.Timestamp("2025-01-01")]
+                    ew_h_hld = ew_h[ew_h.index >= pd.Timestamp("2025-01-01")]
+                    fm = compute_portfolio_metrics(net, turn, ew_h)
+                    dm = compute_portfolio_metrics(net[net.index < "2025-01-01"], turn[net.index < "2025-01-01"], ew_h_dev)
+                    hm = compute_portfolio_metrics(net[net.index >= "2025-01-01"], turn[net.index >= "2025-01-01"], ew_h_hld)
                     strat_rows.append({
                         "horizon": h, "model": m, "rule": rule,
                         "rt_bps": rt_bps, "cash_pct": round(c_day * TRADING_DAYS * 100, 1),
@@ -383,15 +404,15 @@ def main():
     sdf.to_csv(OUT_DIR / "mega_strategy_grid.csv", index=False)
 
     for rule, rt, cash, title in [
-        ("Top5_Tranche_20d", 13.0, 0.0, "PURE STOCK SELECTION — Top5_Tranche_20d (13 bps, 0% cash)"),
-        ("Top5_Tr20_VolTg", 13.0, 6.0, "ML + VOL-TARGETING — Top5_Tr20_VolTg (13 bps, 6% cash)"),
-        ("CoreTilt_Tr20", 13.0, 0.0, "LOW-TURNOVER CORE TILT — CoreTilt_Tr20 (13 bps, 0% cash)"),
+        ("Top5_Tranche_20d", 28.0, 0.0, "PURE STOCK SELECTION — Top5_Tranche_20d (28 bps RT, 0% cash)"),
+        ("Top5_Tr20_VolTg", 28.0, 6.0, "ML + VOL-TARGETING — Top5_Tr20_VolTg (28 bps RT, 6% cash)"),
+        ("CoreTilt_Tr20", 28.0, 0.0, "LOW-TURNOVER CORE TILT — CoreTilt_Tr20 (28 bps RT, 0% cash)"),
         ("LS_Top5Bot5_Tr20", 10.0, 0.0, "MARKET-NEUTRAL L/S — FUTURES PROXY (10 bps RT)"),
     ]:
         top = sdf[(sdf["rule"] == rule) & (sdf["rt_bps"] == rt) & (sdf["cash_pct"] == cash)].sort_values("sharpe", ascending=False).head(12)
         logger.info(
             "\n=== %s ===\n%s", title,
-            top[["horizon", "model", "cagr_pct", "sharpe", "max_dd_pct", "turn_x_yr", "ann_alpha_pct", "alpha_nw_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
+            top[["horizon", "model", "cagr_pct", "sharpe", "sharpe_rf6", "max_dd_pct", "turn_x_yr", "ann_alpha_pct", "alpha_nw_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
         )
 
     logger.info("Saved mega-ensemble artifacts to %s", OUT_DIR)

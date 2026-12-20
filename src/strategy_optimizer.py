@@ -16,13 +16,16 @@ Rules compared:
   5. LS_Top5Bot5     — market-neutral 50% long top-5 / 50% short bottom-5
                        (FUTURES ONLY — evaluated at 10 bps RT)
 
-Cost scenarios:
-  - 25 bps RT (conservative delivery: 20 bps RT + 5 bps slippage)
-  - 13 bps RT (zero-brokerage NSE delivery statutory cost proxy)
-  - 10 bps RT (NSE stock futures proxy for L/S)
+Cost scenarios (corrected post-audit for BOTH-side NSE delivery STT = 0.10% buy + 0.10% sell):
+  - 23 bps RT (zero-brokerage NSE delivery statutory cost: ~22.3 bps rounded up)
+  - 28 bps RT (PRIMARY realistic equity delivery: 23 bps statutory + 5 bps slippage)
+  - 35 bps RT (stress case: non-zero retail brokerage / impact)
+  - 10 bps RT (indicative NSE stock futures proxy for L/S only)
 
-Cash yield sensitivity:
-  - 0.0% p.a. (conservative) vs 6.0% p.a. (India T-bill / LIQUIDBEES proxy)
+Cash yield & risk-free reference:
+  - 0.0% p.a. (conservative cash yield) vs 6.0% p.a. (India T-bill / LIQUIDBEES proxy)
+  - Reports both rf=0% Sharpe (`sharpe`) and excess Sharpe over 6% (`sharpe_rf6`)
+  - Reports Newey-West HAC t-stat (`alpha_nw_t`) vs date-matched EW-15 AND `^NSEI`
 """
 
 import logging
@@ -53,10 +56,30 @@ TRADING_DAYS = 252
 CASH_RATE_DAILY_6PCT = 0.06 / TRADING_DAYS
 
 
+def newey_west_t_stat(series: np.ndarray, max_lag: int | None = None) -> float:
+    """Newey-West HAC t-statistic for H0: E[series] = 0."""
+    x = np.asarray(series, dtype=np.float64)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    if n < 10:
+        return np.nan
+    mu = x.mean()
+    e = x - mu
+    if max_lag is None:
+        max_lag = max(1, int(np.floor(4.0 * (n / 100.0) ** (2.0 / 9.0))))
+    lrv = np.dot(e, e) / n
+    for lag in range(1, min(max_lag, n - 1) + 1):
+        w = 1.0 - lag / (max_lag + 1.0)
+        lrv += 2.0 * w * np.dot(e[lag:], e[:-lag]) / n
+    se = np.sqrt(max(lrv, 1e-18) / n)
+    return float(mu / se)
+
+
 def compute_metrics(
     net_ret: pd.Series,
     turnover: pd.Series,
     ew_ret: pd.Series,
+    rf_annual: float = 0.06,
 ) -> dict:
     r = net_ret.dropna()
     n_years = len(r) / TRADING_DAYS
@@ -64,6 +87,7 @@ def compute_metrics(
     cagr = (1.0 + cum) ** (1.0 / max(n_years, 1.0 / TRADING_DAYS)) - 1.0
     vol = float(r.std() * np.sqrt(TRADING_DAYS))
     sharpe = float(r.mean() * TRADING_DAYS / vol) if vol > 0 else 0.0
+    sharpe_rf6 = float((r.mean() * TRADING_DAYS - rf_annual) / vol) if vol > 0 else 0.0
     eq = (1.0 + r).cumprod()
     mdd = float((eq / eq.cummax() - 1.0).min())
     calmar = cagr / abs(mdd) if mdd != 0 else np.nan
@@ -73,16 +97,19 @@ def compute_metrics(
     d_std = float(diff.std())
     ir = float(diff.mean() / d_std * np.sqrt(TRADING_DAYS)) if d_std > 0 else 0.0
     t_stat = float(diff.mean() / (d_std / np.sqrt(len(diff)))) if d_std > 0 else 0.0
+    nw_t = newey_west_t_stat(diff.values)
 
     return {
         "cagr_pct": round(cagr * 100, 2),
         "sharpe": round(sharpe, 2),
+        "sharpe_rf6": round(sharpe_rf6, 2),
         "max_dd_pct": round(mdd * 100, 2),
         "calmar": round(calmar, 2) if np.isfinite(calmar) else np.nan,
         "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
         "ann_alpha_pct": round(ann_alpha * 100, 2),
         "ir": round(ir, 2),
         "alpha_t": round(t_stat, 2),
+        "alpha_nw_t": round(nw_t, 2),
     }
 
 
@@ -203,25 +230,33 @@ def main():
                 if rule == "LS_Top5Bot5_Tr20":
                     cost_cases = [(10.0, 0.0)]
                 else:
-                    cost_cases = [(25.0, 0.0), (13.0, 0.0), (13.0, CASH_RATE_DAILY_6PCT)]
+                    cost_cases = [(23.0, 0.0), (28.0, 0.0), (28.0, CASH_RATE_DAILY_6PCT), (35.0, 0.0)]
 
                 # Compute weights once per rule (using scalar proxy if vol-targeted per date)
                 if rule == "Top5_Tr20_VolTg":
                     sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
                     w_tr = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0).rolling(20, min_periods=1).mean()
                     mv = mkt_vol_all.reindex(w_tr.index).ffill()
-                    scale = np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0)
-                    w = w_tr.mul(pd.Series(scale, index=w_tr.index), axis=0)
+                    scale_s = pd.Series(np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0), index=w_tr.index)
+                    w = w_tr.mul(scale_s, axis=0)
+                    w_ew_vt = pd.DataFrame(1.0 / len(w.columns), index=w.index, columns=w.columns).mul(scale_s, axis=0)
                 else:
                     w = build_rule_weights(score_piv, rule, mkt_vol_all, 0.20)
+                    w_ew_vt = None
 
                 for rt_bps, c_day in cost_cases:
                     net, turn = simulate_weights(w, r1_all, rt_bps, c_day)
-                    full_m = compute_metrics(net, turn, ew_oos)
+                    if w_ew_vt is not None:
+                        ew_h, _ = simulate_weights(w_ew_vt, r1_all, 0.0, c_day)
+                    else:
+                        ew_h = ew_oos.reindex(w.index).fillna(0.0)
+                    ew_h_dev = ew_h[ew_h.index < pd.Timestamp("2025-01-01")]
+                    ew_h_hld = ew_h[ew_h.index >= pd.Timestamp("2025-01-01")]
+                    full_m = compute_metrics(net, turn, ew_h)
                     dev_mask = net.index < pd.Timestamp("2025-01-01")
                     hld_mask = net.index >= pd.Timestamp("2025-01-01")
-                    dev_m = compute_metrics(net[dev_mask], turn[dev_mask], ew_20_24)
-                    hld_m = compute_metrics(net[hld_mask], turn[hld_mask], ew_25h1)
+                    dev_m = compute_metrics(net[dev_mask], turn[dev_mask], ew_h_dev)
+                    hld_m = compute_metrics(net[hld_mask], turn[hld_mask], ew_h_hld)
                     rows.append({
                         "horizon": h,
                         "model": m,
@@ -238,22 +273,22 @@ def main():
     out_df = pd.DataFrame(rows)
     out_df.to_csv(OUT_DIR / "strategy_grid.csv", index=False)
 
-    # Print clean highlights at 25 bps RT (conservative) & 13 bps RT (zero-brokerage delivery)
-    for rt, cash in [(25.0, 0.0), (13.0, 0.0), (13.0, 6.0)]:
+    # Print clean highlights at corrected NSE delivery statutory (23 bps) & base effective (28 bps)
+    for rt, cash in [(23.0, 0.0), (28.0, 0.0), (28.0, 6.0), (35.0, 0.0)]:
         sub = out_df[(out_df["rt_bps"] == rt) & (out_df["cash_pct"] == cash)].sort_values("sharpe", ascending=False).head(15)
         logger.info(
             "\n=== TOP 15 LONG-ONLY STRATEGIES (RT=%.0f bps, Cash Yield=%.1f%%) ===\n%s",
             rt, cash,
-            sub[["horizon", "model", "rule", "cagr_pct", "sharpe", "max_dd_pct",
-                 "turn_x_yr", "ann_alpha_pct", "alpha_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
+            sub[["horizon", "model", "rule", "cagr_pct", "sharpe", "sharpe_rf6", "max_dd_pct",
+                 "turn_x_yr", "ann_alpha_pct", "alpha_nw_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
         )
 
-    # Also show direct apples-to-apples CoreTilt_Tr20 & Ensemble_CS across horizons
-    ens_sub = out_df[(out_df["model"] == "Ensemble_CS") & (out_df["rt_bps"] == 13.0) & (out_df["cash_pct"] == 0.0)]
+    # Also show direct apples-to-apples Ensemble_CS across horizons at 28 bps effective RT
+    ens_sub = out_df[(out_df["model"] == "Ensemble_CS") & (out_df["rt_bps"] == 28.0) & (out_df["cash_pct"] == 0.0)]
     logger.info(
-        "\n=== Ensemble_CS ACROSS ALL HORIZONS & RULES (RT=13 bps, Cash=0%%) ===\n%s",
-        ens_sub[["horizon", "rule", "cagr_pct", "sharpe", "max_dd_pct",
-                 "turn_x_yr", "ann_alpha_pct", "alpha_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
+        "\n=== Ensemble_CS ACROSS ALL HORIZONS & RULES (RT=28 bps, Cash=0%%) ===\n%s",
+        ens_sub[["horizon", "rule", "cagr_pct", "sharpe", "sharpe_rf6", "max_dd_pct",
+                 "turn_x_yr", "ann_alpha_pct", "alpha_nw_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False),
     )
 
     # Show L/S market-neutral (futures proxy)

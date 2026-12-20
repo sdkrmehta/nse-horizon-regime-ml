@@ -62,13 +62,37 @@ def compute_cs_ic(df_eval: pd.DataFrame, score_col: str, ret_col: str) -> tuple[
     return float(ics.mean()), float(ics.mean() / (sd / np.sqrt(len(ics)))) if sd > 0 else 0.0
 
 
-def compute_portfolio_metrics(net_ret: pd.Series, turnover: pd.Series, ew_ret: pd.Series) -> dict:
+def newey_west_t_stat(series: np.ndarray, max_lag: int | None = None) -> float:
+    x = np.asarray(series, dtype=np.float64)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    if n < 10:
+        return np.nan
+    mu = x.mean()
+    e = x - mu
+    if max_lag is None:
+        max_lag = max(1, int(np.floor(4.0 * (n / 100.0) ** (2.0 / 9.0))))
+    lrv = np.dot(e, e) / n
+    for lag in range(1, min(max_lag, n - 1) + 1):
+        w = 1.0 - lag / (max_lag + 1.0)
+        lrv += 2.0 * w * np.dot(e[lag:], e[:-lag]) / n
+    se = np.sqrt(max(lrv, 1e-18) / n)
+    return float(mu / se)
+
+
+def compute_portfolio_metrics(
+    net_ret: pd.Series,
+    turnover: pd.Series,
+    ew_ret: pd.Series,
+    rf_annual: float = 0.06,
+) -> dict:
     r = net_ret.dropna()
     n_years = len(r) / TRADING_DAYS
     cum = float((1.0 + r).prod() - 1.0)
     cagr = (1.0 + cum) ** (1.0 / max(n_years, 1.0 / TRADING_DAYS)) - 1.0
     vol = float(r.std() * np.sqrt(TRADING_DAYS))
     sharpe = float(r.mean() * TRADING_DAYS / vol) if vol > 0 else 0.0
+    sharpe_rf6 = float((r.mean() * TRADING_DAYS - rf_annual) / vol) if vol > 0 else 0.0
     eq = (1.0 + r).cumprod()
     mdd = float((eq / eq.cummax() - 1.0).min())
 
@@ -77,14 +101,17 @@ def compute_portfolio_metrics(net_ret: pd.Series, turnover: pd.Series, ew_ret: p
     d_std = float(diff.std())
     ir = float(diff.mean() / d_std * np.sqrt(TRADING_DAYS)) if d_std > 0 else 0.0
     t_stat = float(diff.mean() / (d_std / np.sqrt(len(diff)))) if d_std > 0 else 0.0
+    nw_t = newey_west_t_stat(diff.values)
     return {
         "cagr_pct": round(cagr * 100, 2),
         "sharpe": round(sharpe, 2),
+        "sharpe_rf6": round(sharpe_rf6, 2),
         "max_dd_pct": round(mdd * 100, 2),
         "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
         "ann_alpha_pct": round(ann_alpha * 100, 2),
         "ir": round(ir, 2),
         "alpha_t": round(t_stat, 2),
+        "alpha_nw_t": round(nw_t, 2),
     }
 
 
@@ -220,8 +247,9 @@ def main():
             sel5 = spiv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
             w_top5_tr20 = sel5.div(sel5.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
             mv = mkt_vol_all.reindex(w_top5_tr20.index).ffill()
-            scale = np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0)
-            w_top5_vt = w_top5_tr20.mul(pd.Series(scale, index=w_top5_tr20.index), axis=0)
+            scale_s = pd.Series(np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0), index=w_top5_tr20.index)
+            w_top5_vt = w_top5_tr20.mul(scale_s, axis=0)
+            w_ew_vt = pd.DataFrame(1.0 / len(w_top5_tr20.columns), index=w_top5_tr20.index, columns=w_top5_tr20.columns).mul(scale_s, axis=0)
 
             rk_p = spiv.rank(axis=1, pct=True).fillna(0.5)
             raw_ct = 0.3 + 1.4 * rk_p
@@ -231,16 +259,23 @@ def main():
             w_ls = (0.5 * sel5.div(sel5.sum(axis=1), axis=0) - 0.5 * lo5.div(lo5.sum(axis=1), axis=0)).rolling(20, min_periods=1).mean()
 
             for rule, w, cases in [
-                ("Top5_Tranche_20d", w_top5_tr20, [(13.0, 0.0), (25.0, 0.0)]),
-                ("Top5_Tr20_VolTg", w_top5_vt, [(13.0, CASH_RATE_DAILY_6PCT), (25.0, 0.0)]),
-                ("CoreTilt_Tr20", w_ct, [(13.0, 0.0)]),
+                ("Top5_Tranche_20d", w_top5_tr20, [(23.0, 0.0), (28.0, 0.0), (35.0, 0.0)]),
+                ("Top5_Tr20_VolTg", w_top5_vt, [(23.0, CASH_RATE_DAILY_6PCT), (28.0, 0.0), (28.0, CASH_RATE_DAILY_6PCT)]),
+                ("CoreTilt_Tr20", w_ct, [(23.0, 0.0), (28.0, 0.0)]),
                 ("LS_Top5Bot5_Tr20", w_ls, [(10.0, 0.0)]),
             ]:
                 for rt_bps, c_day in cases:
                     net, turn = simulate_weights(w, r1_all, rt_bps, c_day)
-                    fm = compute_portfolio_metrics(net, turn, ew_oos)
-                    dm = compute_portfolio_metrics(net[net.index < "2025-01-01"], turn[net.index < "2025-01-01"], ew_20_24)
-                    hm = compute_portfolio_metrics(net[net.index >= "2025-01-01"], turn[net.index >= "2025-01-01"], ew_25h1)
+                    # Date-matched (and vol-targeted/cash-matched for VolTg) EW-15 benchmark
+                    if rule == "Top5_Tr20_VolTg":
+                        ew_h, _ = simulate_weights(w_ew_vt, r1_all, 0.0, c_day)
+                    else:
+                        ew_h = ew_oos.reindex(w.index).fillna(0.0)
+                    ew_h_dev = ew_h[ew_h.index < pd.Timestamp("2025-01-01")]
+                    ew_h_hld = ew_h[ew_h.index >= pd.Timestamp("2025-01-01")]
+                    fm = compute_portfolio_metrics(net, turn, ew_h)
+                    dm = compute_portfolio_metrics(net[net.index < "2025-01-01"], turn[net.index < "2025-01-01"], ew_h_dev)
+                    hm = compute_portfolio_metrics(net[net.index >= "2025-01-01"], turn[net.index >= "2025-01-01"], ew_h_hld)
                     strat_rows.append({
                         "horizon": h, "model": m, "rule": rule,
                         "rt_bps": rt_bps, "cash_pct": round(c_day * TRADING_DAYS * 100, 1),
@@ -251,14 +286,14 @@ def main():
     sdf.to_csv(OUT_DIR / "cross_family_strategy_grid.csv", index=False)
 
     for rule, rt, cash, title in [
-        ("Top5_Tranche_20d", 13.0, 0.0, "PURE STOCK SELECTION — Top5_Tranche_20d (13 bps, 0% cash)"),
-        ("Top5_Tr20_VolTg", 13.0, 6.0, "ML + VOL-TARGETING — Top5_Tr20_VolTg (13 bps, 6% cash)"),
-        ("CoreTilt_Tr20", 13.0, 0.0, "LOW-TURNOVER CORE TILT — CoreTilt_Tr20 (13 bps, 0% cash)"),
+        ("Top5_Tranche_20d", 28.0, 0.0, "PURE STOCK SELECTION — Top5_Tranche_20d (28 bps RT, 0% cash)"),
+        ("Top5_Tr20_VolTg", 28.0, 6.0, "ML + VOL-TARGETING — Top5_Tr20_VolTg (28 bps RT, 6% cash)"),
+        ("CoreTilt_Tr20", 28.0, 0.0, "LOW-TURNOVER CORE TILT — CoreTilt_Tr20 (28 bps RT, 0% cash)"),
         ("LS_Top5Bot5_Tr20", 10.0, 0.0, "MARKET-NEUTRAL L/S — FUTURES PROXY (10 bps RT)"),
     ]:
         top = sdf[(sdf["rule"] == rule) & (sdf["rt_bps"] == rt) & (sdf["cash_pct"] == cash)].sort_values("sharpe", ascending=False).head(12)
         logger.info("\n=== %s ===\n%s", title,
-                    top[["horizon", "model", "cagr_pct", "sharpe", "max_dd_pct", "turn_x_yr", "ann_alpha_pct", "alpha_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False))
+                    top[["horizon", "model", "cagr_pct", "sharpe", "sharpe_rf6", "max_dd_pct", "turn_x_yr", "ann_alpha_pct", "alpha_nw_t", "cagr_20_24", "cagr_25H1"]].to_string(index=False))
 
     logger.info("Saved cross-family summaries to %s", OUT_DIR)
 
