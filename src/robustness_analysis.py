@@ -24,15 +24,15 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 TRADING_DAYS = 252
 
 # ── helpers ───────────────────────────────────────────────────────────────────
-def portfolio_metrics(r_arr):
+def portfolio_metrics(r_arr, periods_per_year=TRADING_DAYS):
     r = pd.Series(r_arr).dropna()
     if len(r) < 5:
         return dict(cagr=np.nan, sharpe=np.nan, max_dd=np.nan)
     cum   = float((1+r).prod()-1)
-    nyrs  = len(r)/TRADING_DAYS
-    cagr  = (1+cum)**(1/max(nyrs,1/252))-1
-    vol   = float(r.std()*np.sqrt(TRADING_DAYS))
-    sharpe= float(r.mean()*TRADING_DAYS/vol) if vol>0 else 0.0
+    nyrs  = len(r)/periods_per_year
+    cagr  = (1+cum)**(1/max(nyrs,1/periods_per_year))-1
+    vol   = float(r.std()*np.sqrt(periods_per_year))
+    sharpe= float(r.mean()*periods_per_year/vol) if vol>0 else 0.0
     peak  = (1+r).cumprod().cummax()
     mdd   = float(((1+r).cumprod()/peak-1).min())
     return dict(cagr=round(cagr,4), sharpe=round(sharpe,4), max_dd=round(mdd,4))
@@ -40,47 +40,53 @@ def portfolio_metrics(r_arr):
 # ── pre-compute arrays for one (model, split, horizon) ───────────────────────
 def build_daily_arrays_1d(sub: pd.DataFrame):
     """
-    Returns (dates, gross_arr, turnover_arr) so we can sweep costs without
-    re-pivoting. gross_arr[i] = equal-weight gross return on day i.
-    turnover_arr[i] = fraction of positions that changed on day i.
+    Returns (dates, gross_arr, turnover_arr) using exact one-way portfolio
+    weight turnover: sum(|w_t - w_{t-1}|), including exits to cash.
     """
     sig_p = sub.pivot_table(index="Date", columns="Ticker",
                              values="y_pred", aggfunc="first").fillna(0)
     ret_p = sub.pivot_table(index="Date", columns="Ticker",
                              values="fwd_return_1d", aggfunc="first")
     dates = sig_p.index.sort_values()
-    prev  = pd.Series(0.0, index=sig_p.columns)
+    prev_w = pd.Series(0.0, index=sig_p.columns)
     gross_arr, turn_arr = [], []
     for date in dates:
-        sig  = sig_p.loc[date]
+        sig  = sig_p.loc[date].astype(float)
         n    = sig.sum()
         fwd  = ret_p.loc[date] if date in ret_p.index else pd.Series(0.0, index=sig.index)
-        gross= float((sig/n * fwd.fillna(0)).sum()) if n>0 else 0.0
-        turn = float((sig!=prev).sum()/len(sig))
+        w    = (sig / n) if n > 0 else pd.Series(0.0, index=sig.index)
+        gross= float((w * fwd.fillna(0)).sum()) if n > 0 else 0.0
+        turn = float((w - prev_w).abs().sum())
         gross_arr.append(gross)
         turn_arr.append(turn)
-        prev = sig
+        prev_w = w
     return dates, np.array(gross_arr), np.array(turn_arr)
 
 
 def build_period_arrays_5d(sub: pd.DataFrame):
-    """Returns (gross_5d, turnover_5d) for non-overlapping 5-day windows."""
-    dates   = sorted(sub["Date"].unique())
-    windows = [dates[i:i+5] for i in range(0, len(dates), 5)]
-    prev    = {}
+    """
+    Returns (gross_5d, turnover_5d) for causal non-overlapping 5-day windows.
+    Uses day-0 predictions only (no look-ahead mode), true 5-day returns
+    (no r/5 distortion), and exact portfolio weight turnover.
+    """
+    dates       = sorted(sub["Date"].unique())
+    windows     = [dates[i:i+5] for i in range(0, len(dates), 5)]
+    all_tickers = sorted(sub["Ticker"].unique())
+    prev_w      = pd.Series(0.0, index=all_tickers)
     gross_5d, turn_5d = [], []
-    for w in windows:
-        if not w: continue
-        wp   = sub[sub["Date"].isin(w)]
-        sigs = wp.groupby("Ticker")["y_pred"].agg(lambda x: int(x.mode().iloc[0]))
-        rets = wp[wp["fwd_return_5d"].notna()].groupby("Ticker")["fwd_return_5d"].first()
-        n    = int(sigs.sum())
-        gross= float(rets.reindex(sigs[sigs==1].index).fillna(0).sum()/n) if n>0 else 0.0
-        curr  = set(sigs[sigs==1].index); prev_s = set(k for k,v in prev.items() if v==1)
-        turn  = (len(curr-prev_s)+len(prev_s-curr))/max(len(sigs),1)
-        gross_5d.append(gross/5)
+    for w_dates in windows:
+        if not w_dates:
+            continue
+        day0 = sub[sub["Date"] == w_dates[0]].drop_duplicates("Ticker", keep="first").set_index("Ticker")
+        sigs = day0["y_pred"].reindex(all_tickers).fillna(0.0).astype(float)
+        rets = day0["fwd_return_5d"].reindex(all_tickers).fillna(0.0)
+        n    = sigs.sum()
+        w    = (sigs / n) if n > 0 else pd.Series(0.0, index=all_tickers)
+        gross = float((w * rets).sum()) if n > 0 else 0.0
+        turn  = float((w - prev_w).abs().sum())
+        gross_5d.append(gross)
         turn_5d.append(turn)
-        prev = sigs.to_dict()
+        prev_w = w
     return np.array(gross_5d), np.array(turn_5d)
 
 
@@ -88,8 +94,8 @@ def build_period_arrays_5d(sub: pd.DataFrame):
 # A. Transaction Cost Sensitivity
 # ─────────────────────────────────────────────────────────────────────────────
 def cost_sensitivity(all_preds, splits_cfg):
-    logger.info("=== A. Transaction Cost Sensitivity ===")
-    COST_BPS = [0, 5, 10, 20, 30, 50]
+    logger.info("=== A. Transaction Cost Sensitivity (total effective RT cost incl. slippage) ===")
+    COST_BPS = [0, 5, 10, 20, 25, 30, 50]
 
     # Pre-build arrays for every (model, split, horizon) combo
     logger.info("  Pre-building signal/return arrays...")
@@ -111,7 +117,7 @@ def cost_sensitivity(all_preds, splits_cfg):
                 cache_5d[(model, label)] = build_period_arrays_5d(sub5)
     logger.info("  Cached %d 1d and %d 5d arrays.", len(cache_1d), len(cache_5d))
 
-    # Sweep costs analytically
+    # Sweep total effective RT costs analytically
     rows = []
     for rt_bps in COST_BPS:
         half_rt = (rt_bps/10000)/2
@@ -123,7 +129,7 @@ def cost_sensitivity(all_preds, splits_cfg):
                 if key not in cache_1d: continue
                 _, gross_arr, turn_arr = cache_1d[key]
                 net_arr = gross_arr - half_rt * turn_arr
-                cagrs_1d.append(portfolio_metrics(net_arr)["cagr"])
+                cagrs_1d.append(portfolio_metrics(net_arr, TRADING_DAYS)["cagr"])
             if cagrs_1d:
                 rows.append({"rt_bps": rt_bps, "model": model, "horizon": 1,
                              "mean_net_cagr": round(np.nanmean(cagrs_1d), 4)})
@@ -134,7 +140,7 @@ def cost_sensitivity(all_preds, splits_cfg):
                 if key not in cache_5d: continue
                 gross_arr, turn_arr = cache_5d[key]
                 net_arr = gross_arr - half_rt * turn_arr
-                cagrs_5d.append(portfolio_metrics(net_arr)["cagr"])
+                cagrs_5d.append(portfolio_metrics(net_arr, TRADING_DAYS / 5.0)["cagr"])
             if cagrs_5d:
                 rows.append({"rt_bps": rt_bps, "model": model, "horizon": 5,
                              "mean_net_cagr": round(np.nanmean(cagrs_5d), 4)})
@@ -159,7 +165,13 @@ def regime_conditional(ml_preds, splits_cfg):
     SPLITS  = [s["label"] for s in splits_cfg]
     RC_MAP  = {s: f"regime_{s}" for s in SPLITS}
     REGIMES = {0.0:"low", 1.0:"medium", 2.0:"high"}
-    half_rt = 0.002/2
+    with open(PROJECT_ROOT/"configs/costs.yaml") as f:
+        cost_cfg = yaml.safe_load(f)
+    rt_cost  = cost_cfg["round_trip_cost_pct"]
+    slippage = cost_cfg.get("slippage_bps", 5) / 10000
+    half_rt  = (rt_cost + slippage) / 2
+    logger.info("  Using half-RT cost = %.2f bps (%.1f bps RT + %.0f bps slippage)",
+                half_rt * 10000, rt_cost * 10000, slippage * 10000)
 
     rows = []
     for i, split_label in enumerate(SPLITS):
