@@ -40,9 +40,12 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = PROJECT_ROOT / "data" / "processed" / "features_targets.csv"
-_PRIMARY_PREDS = PROJECT_ROOT / "artifacts" / "upgraded_models" / "predictions_all_splits.csv"
-_NESTED_PREDS  = PROJECT_ROOT / "artifacts" / "upgraded_models" / "upgraded_tabular_models_artifacts" / "predictions_all_splits.csv"
-PREDS_PATH = _PRIMARY_PREDS if _PRIMARY_PREDS.is_file() else _NESTED_PREDS
+_CANDIDATE_PREDS = [
+    PROJECT_ROOT / "artifacts" / "upgraded_models" / "predictions_all_splits.csv",
+    PROJECT_ROOT / "artifacts" / "upgraded_models" / "upgraded_tabular_models_artifacts" / "predictions_all_splits.csv",
+    PROJECT_ROOT / "artifacts" / "upgraded_models" / "notebook-5" / "upgraded_tabular_models_artifacts" / "predictions_all_splits.csv",
+]
+PREDS_PATH = next((p for p in _CANDIDATE_PREDS if p.is_file()), _CANDIDATE_PREDS[-1])
 OUT_DIR = PROJECT_ROOT / "artifacts" / "upgraded_models"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
