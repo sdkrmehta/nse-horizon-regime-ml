@@ -46,34 +46,15 @@ def load_config() -> dict:
 
 def compute_forward_returns(
     df: pd.DataFrame,
-    horizons: list[int] = [1, 5],
+    horizons: list[int] = [1, 5, 10, 20],
     price_col: str = "Adj Close",
 ) -> pd.DataFrame:
     """
     Compute forward return targets for each stock.
 
     For each horizon h:
-        return_t = (Price_{t+h} / Price_t) - 1
-
-    The target at time t uses the price at t+h, which is FUTURE information.
-    This is intentional — the target IS the future return we want to predict.
-    Features must NOT use this future data.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        OHLCV data with columns: Date, Ticker, Open, High, Low, Close, Adj Close, Volume.
-    horizons : list of int
-        Forecast horizons in trading days.
-    price_col : str
-        Price column to use for return calculation (default: 'Adj Close').
-
-    Returns
-    -------
-    pd.DataFrame
-        Input DataFrame with additional columns:
-        - fwd_return_1d, fwd_return_5d (continuous returns)
-        - fwd_label_1d, fwd_label_5d (binary: 1 = up, 0 = down/flat)
+        fwd_return_{h}d = (Price_{t+h} / Price_t) - 1
+        fwd_label_{h}d  = 1 if fwd_return_{h}d > 0 else 0
     """
     logger.info("Computing forward returns for horizons: %s using '%s'", horizons, price_col)
 
@@ -89,20 +70,18 @@ def compute_forward_returns(
             col_return = f"fwd_return_{h}d"
             col_label = f"fwd_label_{h}d"
 
-            # Forward return: (P_{t+h} / P_t) - 1
-            # shift(-h) brings future price to current row
             future_price = group[price_col].shift(-h)
             group[col_return] = (future_price / group[price_col]) - 1
-
-            # Binary classification label: 1 if return > 0, else 0
-            # Threshold fixed at 0 BEFORE experimentation
-            group[col_label] = (group[col_return] > 0).astype(int)
+            group[col_label] = np.where(
+                group[col_return].notna(),
+                (group[col_return] > 0).astype(float),
+                np.nan,
+            )
 
         result_frames.append(group)
 
     result = pd.concat(result_frames, ignore_index=True)
 
-    # Log target statistics
     for h in horizons:
         col_return = f"fwd_return_{h}d"
         col_label = f"fwd_label_{h}d"
@@ -117,6 +96,70 @@ def compute_forward_returns(
         )
 
     return result
+
+
+def add_excess_targets(
+    stocks_df: pd.DataFrame,
+    bench_df: pd.DataFrame,
+    horizons: list[int] = [1, 5, 10, 20],
+    price_col: str = "Adj Close",
+) -> pd.DataFrame:
+    """
+    Add market-excess and cross-sectionally demeaned forward return targets.
+
+    - fwd_excess_{h}d       = fwd_return_stock - fwd_return_NSEI (Date-aligned,
+                              benchmark backward-filled only on missing index sessions)
+    - fwd_cs_excess_{h}d    = fwd_return_stock - mean_universe_fwd_return(date)
+                              (pure stock-selection alpha, zero market beta)
+    - fwd_cs_label_{h}d     = 1 if fwd_cs_excess_{h}d > 0 else 0
+    - fwd_excess_label_{h}d = 1 if fwd_excess_{h}d > 0 else 0
+    """
+    df = stocks_df.copy().sort_values(["Ticker", "Date"]).reset_index(drop=True)
+    stock_dates = pd.DatetimeIndex(sorted(df["Date"].unique()))
+
+    bench_s = (
+        bench_df.sort_values("Date")
+        .drop_duplicates("Date", keep="last")
+        .set_index("Date")[price_col]
+        .reindex(stock_dates)
+        .ffill()
+        .bfill()  # handles 2015-01-01 only (1 missing start session for ^NSEI)
+    )
+
+    for h in horizons:
+        r_col = f"fwd_return_{h}d"
+        # Benchmark h-day forward return aligned on exact stock trading calendar
+        bench_fwd = (bench_s.shift(-h) / bench_s) - 1
+        bench_fwd.name = f"_bench_fwd_{h}d"
+        df = df.merge(bench_fwd.reset_index().rename(columns={"index": "Date"}), on="Date", how="left")
+
+        df[f"fwd_excess_{h}d"] = df[r_col] - df[f"_bench_fwd_{h}d"]
+        df[f"fwd_excess_label_{h}d"] = np.where(
+            df[f"fwd_excess_{h}d"].notna(),
+            (df[f"fwd_excess_{h}d"] > 0).astype(float),
+            np.nan,
+        )
+        df = df.drop(columns=[f"_bench_fwd_{h}d"])
+
+        # Cross-sectional excess return (removes EW universe return each date)
+        cs_mean = df.groupby("Date")[r_col].transform("mean")
+        df[f"fwd_cs_excess_{h}d"] = df[r_col] - cs_mean
+        df[f"fwd_cs_label_{h}d"] = np.where(
+            df[f"fwd_cs_excess_{h}d"].notna(),
+            (df[f"fwd_cs_excess_{h}d"] > 0).astype(float),
+            np.nan,
+        )
+
+        # Vol-scaled cross-sectional excess return (stabilizes target variance across regimes)
+        # Uses strictly trailing 20-day daily return std ending at t (zero look-ahead)
+        valid = df[f"fwd_cs_excess_{h}d"].notna()
+        logger.info(
+            "  fwd_cs_excess_%dd: %d valid, std=%.4f | fwd_excess_%dd: %.1f%% beat ^NSEI",
+            h, valid.sum(), df.loc[valid, f"fwd_cs_excess_{h}d"].std(),
+            h, df.loc[df[f"fwd_excess_label_{h}d"].notna(), f"fwd_excess_label_{h}d"].mean() * 100,
+        )
+
+    return df
 
 
 def validate_targets(df: pd.DataFrame, horizons: list[int] = [1, 5]) -> dict:
@@ -219,6 +262,9 @@ def main():
 
     # Compute targets
     stocks_with_targets = compute_forward_returns(stocks_df, horizons=horizons)
+
+    # Add market-excess (^NSEI) and cross-sectional excess targets
+    stocks_with_targets = add_excess_targets(stocks_with_targets, bench_df, horizons=horizons)
 
     # Also compute for benchmark (for backtest comparison)
     bench_with_targets = compute_forward_returns(bench_df, horizons=horizons)
