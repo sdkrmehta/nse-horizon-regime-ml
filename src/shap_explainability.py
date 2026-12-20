@@ -129,7 +129,7 @@ def main():
         mdl_cfg = yaml.safe_load(f)
 
     splits_cfg   = exp_cfg["walk_forward"]["splits"]
-    horizons     = exp_cfg["horizons"]         # [1, 5]
+    horizons     = exp_cfg["horizons"]         # [1, 5, 10, 20]
     benchmark    = exp_cfg["data"]["benchmark"]  # ^NSEI
     xgb_raw      = mdl_cfg["xgboost"]
     # Clean XGB params (keep eval_metric & early_stopping_rounds when supported)
@@ -232,10 +232,14 @@ def main():
             imp_by_split.append(imp_row)
 
             # (B) Fixed conservative 150-tree XGBoost on full purged train (raw direction)
+            # Matches configs/models.yaml -> track_a_reference.fixed_xgb_shap verbatim
             fixed_params = dict(xgb_params)
             fixed_params["n_estimators"] = 150
             fixed_params["max_depth"] = 3
             fixed_params["learning_rate"] = 0.03
+            fixed_params["subsample"] = 0.8
+            fixed_params["colsample_bytree"] = 0.8
+            fixed_params["reg_alpha"] = 0.1
             fixed_params["reg_lambda"] = 5.0
             fixed_params["min_child_weight"] = 80
             model_fx = XGBClassifier(**fixed_params)
@@ -348,6 +352,7 @@ def main():
     stab_es_df, feat_rank_es_df = summarize_imp(imp_df, "ES_RAW")
 
     def _compute_regime_corrs(rdf: pd.DataFrame) -> dict:
+        """Row-count (n)-weighted cross-regime Spearman correlation across splits."""
         out = {}
         for h in horizons:
             hr = rdf[rdf["horizon"] == h]
@@ -356,10 +361,14 @@ def main():
                 for r2_name in ["Low", "Medium", "High"]:
                     if r1_name >= r2_name:
                         continue
-                    v1 = hr[hr["regime"] == r1_name][feature_cols].mean()
-                    v2 = hr[hr["regime"] == r2_name][feature_cols].mean()
-                    if len(v1) > 0 and len(v2) > 0:
-                        rc_h[f"{r1_name}_vs_{r2_name}"] = round(float(spearman_r(v1.values, v2.values)), 4)
+                    s1 = hr[hr["regime"] == r1_name]
+                    s2 = hr[hr["regime"] == r2_name]
+                    if len(s1) > 0 and len(s2) > 0:
+                        w1 = s1["n"].to_numpy(dtype=np.float64)
+                        w2 = s2["n"].to_numpy(dtype=np.float64)
+                        v1 = np.average(s1[feature_cols].to_numpy(dtype=np.float64), axis=0, weights=w1)
+                        v2 = np.average(s2[feature_cols].to_numpy(dtype=np.float64), axis=0, weights=w2)
+                        rc_h[f"{r1_name}_vs_{r2_name}"] = round(float(spearman_r(v1, v2)), 4)
             out[f"{h}d"] = rc_h
         return out
 
@@ -410,6 +419,7 @@ def main():
         "es_stability_spearman_5d": float(_get_all(stab_es_df, 5)["spearman_r"]) if _get_all(stab_es_df, 5) is not None else None,
         "es_max_split_mass_share_5d": round(float(diag_df[diag_df["horizon"] == 5]["es_total_mass"].max() / max(diag_df[diag_df["horizon"] == 5]["es_total_mass"].sum(), 1e-12)), 3),
         "fx150_max_split_mass_share_5d": round(float(diag_df[diag_df["horizon"] == 5]["fx150_total_mass"].max() / max(diag_df[diag_df["horizon"] == 5]["fx150_total_mass"].sum(), 1e-12)), 3),
+        "regime_spearman_weighting": "row_count_n_weighted",
         "regime_spearman": regime_corrs,
         "cs_top5_features_1d": feat_rank_cs_df[feat_rank_cs_df["horizon"] == 1].head(5)[["feature", "mean_abs_shap"]].to_dict(orient="records"),
         "cs_top5_features_5d": feat_rank_cs_df[feat_rank_cs_df["horizon"] == 5].head(5)[["feature", "mean_abs_shap"]].to_dict(orient="records"),

@@ -10,10 +10,13 @@ Strategy (Long-Only, Equal-Weight):
   - Equal weight across all "buy" positions on each day
   - Cash earns 0 (no risk-free rate assumption — conservative)
 
-Transaction Costs (from configs/costs.yaml — fixed BEFORE results seen):
-  - Round-trip cost: 20 bps (0.20%)
-  - Slippage: 5 bps (0.05%)
-  - Applied on TURNOVER only: cost = (entering_stocks + exiting_stocks) / total × half_RT
+Transaction Costs (loaded dynamically from configs/costs.yaml):
+  - Statutory round-trip cost: 23 bps (0.23%, both-side 0.10% STT + fees + GST)
+  - Slippage: 5 bps (0.05%) → 28 bps effective RT
+  - Applied on TURNOVER only: cost = sum(|w_t - w_{t-1}|) * half_RT == one_way * RT
+  - Note: prev_weights resets to 0 at the start of each walk-forward split (mild
+    conservative entry cost at annual boundaries); continuous stitched net curve
+    metrics are also computed and reported separately.
 
 For 5-day horizon:
   - Causal non-overlapping windows: rebalance every 5 trading days
@@ -88,6 +91,7 @@ def compute_portfolio_metrics(
     period_returns: pd.Series,
     label: str = "",
     periods_per_year: float = TRADING_DAYS_PER_YEAR,
+    rf_annual: float = 0.06,
 ) -> dict:
     """
     Compute trading performance metrics from a series of periodic portfolio returns.
@@ -100,6 +104,8 @@ def compute_portfolio_metrics(
         Optional prefix for result keys.
     periods_per_year : float
         Number of rebalancing periods per trading year (252 for 1d, 252/5 for 5d).
+    rf_annual : float
+        Annualized risk-free rate for excess Sharpe reporting (default: 6.0%).
     """
     r = period_returns.dropna()
     if len(r) == 0:
@@ -111,6 +117,7 @@ def compute_portfolio_metrics(
     cagr         = (1 + cum_ret) ** (1 / max(n_years, 1 / periods_per_year)) - 1
     vol          = r.std() * np.sqrt(periods_per_year)
     sharpe       = (r.mean() * periods_per_year) / vol if vol > 0 else 0.0
+    sharpe_rf6   = (r.mean() * periods_per_year - rf_annual) / vol if vol > 0 else 0.0
 
     # Maximum drawdown on actual compounded equity curve
     cum_curve = (1 + r).cumprod()
@@ -122,14 +129,15 @@ def compute_portfolio_metrics(
 
     prefix = f"{label}_" if label else ""
     return {
-        f"{prefix}cum_return":   round(cum_ret,   4),
-        f"{prefix}cagr":         round(cagr,      4),
-        f"{prefix}sharpe":       round(sharpe,    4),
-        f"{prefix}max_dd":       round(max_dd,    4),
-        f"{prefix}calmar":       round(calmar,    4) if not np.isnan(calmar) else None,
-        f"{prefix}volatility":   round(vol,       4),
+        f"{prefix}cum_return":   round(cum_ret,    4),
+        f"{prefix}cagr":         round(cagr,       4),
+        f"{prefix}sharpe":       round(sharpe,     4),
+        f"{prefix}sharpe_rf6":   round(sharpe_rf6, 4),
+        f"{prefix}max_dd":       round(max_dd,     4),
+        f"{prefix}calmar":       round(calmar,     4) if not np.isnan(calmar) else None,
+        f"{prefix}volatility":   round(vol,        4),
         f"{prefix}n_days":       n_periods,
-        f"{prefix}n_years":      round(n_years,   3),
+        f"{prefix}n_years":      round(n_years,    3),
     }
 
 
@@ -473,7 +481,7 @@ def main():
         sub = model_results[model_results["horizon"] == h]
         if sub.empty:
             continue
-        pivot = sub.groupby("model")[["gross_cagr", "net_cagr", "gross_sharpe", "gross_max_dd"]].mean()
+        pivot = sub.groupby("model")[["gross_cagr", "net_cagr", "gross_sharpe", "net_sharpe", "net_sharpe_rf6", "gross_max_dd", "net_max_dd"]].mean()
         logger.info("Horizon %dd:", h)
         logger.info("\n%s", pivot.round(4).to_string())
 

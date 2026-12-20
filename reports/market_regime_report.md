@@ -109,3 +109,8 @@
 | split_4 | 0.2067 | 0.2828 |
 | split_5 | 0.1982 | 0.2726 |
 | split_6_final | 0.1973 | 0.2689 |
+
+## Notes on Evaluation Alignment & Regime Definition
+
+- **Row-count alignment (`split_6_final`)**: This report counts all raw test-window rows with valid trailing realized volatility (`1,830` rows, `122` dates through `2025-06-27`). Downstream predictive/trading tables (`validation_split_summary.csv`, `v2_regime_year_confounding.csv`) drop the final session `2025-06-27` whose `fwd_return_1d` is NaN (`1,815` rows, `121` dates through `2025-06-26`; `Low 38.8% / Med 36.0% / High 25.1%`).
+- **Cross-stock volatility bias**: Thresholds are computed over pooled cross-stock `realized_vol`, which assigns systematically higher `High`-vol shares to high-beta tickers (e.g., `BAJFINANCE.NS` `56.7%` vs `HINDUNILVR.NS` `17.4%` in `2020–2024` using `split_1` thresholds). Track A (`v2_regime_analysis.csv`, `v2_fig7`) uses date-level market volatility (`mkt_vol_20d` -> `mkt_regime`) to avoid conflating stock beta with market regime.

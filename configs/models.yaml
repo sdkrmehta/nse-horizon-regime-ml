@@ -80,7 +80,8 @@ track_a_reference:
   n_features_base36_actual: 35     # Legacy key retained; day_of_week -> dow_sin/dow_cos
   purge_days_formula: "h + 1"
   embargo_days: 5
-  fixed_xgb_ablation_and_shap:
+  fixed_xgb_ablation:
+    script: "src/ablation_xgb_fixed.py"
     n_estimators: 150
     max_depth: 3
     learning_rate: 0.03
@@ -91,6 +92,18 @@ track_a_reference:
     reg_lambda: 5.0
     early_stopping: false
     ablation_seeds: [42, 101, 202]
+  fixed_xgb_shap:
+    script: "src/shap_explainability.py"
+    n_estimators: 150
+    max_depth: 3
+    learning_rate: 0.03
+    subsample: 0.8           # Inherited from xgboost section above
+    colsample_bytree: 0.8    # Inherited from xgboost section above
+    min_child_weight: 80
+    reg_alpha: 0.1           # Inherited from xgboost section above
+    reg_lambda: 5.0
+    early_stopping: false
+    random_state: 42
   rq4_fixed_models:
     seed: 42
     logreg_C: 0.05

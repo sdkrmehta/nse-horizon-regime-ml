@@ -62,24 +62,24 @@
   "fx150_max_split_mass_share_5d": 0.219,
   "regime_spearman": {
     "1d": {
-      "Low_vs_Medium": 0.9728,
-      "High_vs_Low": 0.9579,
-      "High_vs_Medium": 0.9905
+      "Low_vs_Medium": 0.9463,
+      "High_vs_Low": 0.8624,
+      "High_vs_Medium": 0.9452
     },
     "5d": {
-      "Low_vs_Medium": 0.9904,
-      "High_vs_Low": 0.9733,
-      "High_vs_Medium": 0.9854
+      "Low_vs_Medium": 0.9806,
+      "High_vs_Low": 0.9182,
+      "High_vs_Medium": 0.9531
     },
     "10d": {
-      "Low_vs_Medium": 0.9935,
-      "High_vs_Low": 0.9754,
-      "High_vs_Medium": 0.9859
+      "Low_vs_Medium": 0.9828,
+      "High_vs_Low": 0.9403,
+      "High_vs_Medium": 0.9558
     },
     "20d": {
-      "Low_vs_Medium": 0.9904,
-      "High_vs_Low": 0.9765,
-      "High_vs_Medium": 0.9905
+      "Low_vs_Medium": 0.9825,
+      "High_vs_Low": 0.9449,
+      "High_vs_Medium": 0.9754
     }
   },
   "cs_top5_features_1d": [
@@ -134,6 +134,50 @@
   "cs_kendalls_W_20d": 0.8485,
   "cs_regime_spearman": {
     "1d": {
+      "Low_vs_Medium": 0.9206,
+      "High_vs_Low": 0.7997,
+      "High_vs_Medium": 0.9326
+    },
+    "5d": {
+      "Low_vs_Medium": 0.9723,
+      "High_vs_Low": 0.9183,
+      "High_vs_Medium": 0.9527
+    },
+    "10d": {
+      "Low_vs_Medium": 0.9636,
+      "High_vs_Low": 0.9069,
+      "High_vs_Medium": 0.9606
+    },
+    "20d": {
+      "Low_vs_Medium": 0.9782,
+      "High_vs_Low": 0.9538,
+      "High_vs_Medium": 0.9646
+    }
+  },
+  "regime_spearman_unweighted_legacy": {
+    "1d": {
+      "Low_vs_Medium": 0.9728,
+      "High_vs_Low": 0.9579,
+      "High_vs_Medium": 0.9905
+    },
+    "5d": {
+      "Low_vs_Medium": 0.9904,
+      "High_vs_Low": 0.9733,
+      "High_vs_Medium": 0.9854
+    },
+    "10d": {
+      "Low_vs_Medium": 0.9935,
+      "High_vs_Low": 0.9754,
+      "High_vs_Medium": 0.9859
+    },
+    "20d": {
+      "Low_vs_Medium": 0.9904,
+      "High_vs_Low": 0.9765,
+      "High_vs_Medium": 0.9905
+    }
+  },
+  "cs_regime_spearman_unweighted_legacy": {
+    "1d": {
       "Low_vs_Medium": 0.9398,
       "High_vs_Low": 0.88,
       "High_vs_Medium": 0.9772
@@ -153,5 +197,6 @@
       "High_vs_Low": 0.9728,
       "High_vs_Medium": 0.9846
     }
-  }
+  },
+  "regime_spearman_weighting": "row_count_n_weighted"
 }

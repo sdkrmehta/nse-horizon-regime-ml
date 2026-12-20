@@ -1,5 +1,9 @@
-horizon,eval_period,rt_bps,routed_cagr_pct,routed_sharpe,routed_sharpe_rf6,routed_max_dd_pct,routed_turn_x_yr,routed_two_way_turn_x_yr,alpha_vs_ew_pct,alpha_nw_t,global_rf_cagr_pct,ew_bh_cagr_pct,vs_global_rf_pp,vs_ew_pp,last_split_picks
-1,splits_2_to_6 (2021-2025 H1),28.0,13.95,0.96,0.55,-17.98,7.9,15.9,-3.06,-1.77,13.62,17.53,0.33,-3.57,"{'split_6_final': {'Low': 'ElasticNet_CS', 'Medium': 'ElasticNet_CS', 'High': 'ElasticNet_CS'}}"
-5,splits_2_to_6 (2021-2025 H1),28.0,19.38,1.25,0.86,-14.48,8.2,16.4,2.06,1.03,17.83,17.03,1.54,2.35,"{'split_6_final': {'Low': 'RF_Raw', 'Medium': 'RF_Raw', 'High': 'GRU_Huber_CS'}}"
-10,splits_2_to_6 (2021-2025 H1),28.0,18.54,1.21,0.81,-15.43,7.6,15.2,1.24,0.56,16.91,17.16,1.63,1.38,"{'split_6_final': {'Low': 'ANN_RankMLP_CS', 'Medium': 'RF_Raw', 'High': 'GRU_Huber_CS'}}"
-20,splits_2_to_6 (2021-2025 H1),28.0,17.67,1.12,0.74,-16.72,7.9,15.7,0.72,0.3,16.43,16.99,1.23,0.67,"{'split_6_final': {'Low': 'CatBoost_Rank_CS', 'Medium': 'XGB_Rank_CS', 'High': 'GRU_Huber_CS'}}"
+pool,horizon,eval_period,rt_bps,routed_cagr_pct,routed_sharpe,routed_sharpe_rf6,routed_max_dd_pct,routed_turn_x_yr,routed_two_way_turn_x_yr,alpha_vs_ew_pct,alpha_nw_t,global_rf_cagr_pct,ew_bh_cagr_pct,vs_global_rf_pp,vs_ew_pp,last_split_picks
+post_hoc_6,1,splits_2_to_6 (2021-2025 H1),28.0,13.95,0.96,0.55,-17.98,7.9,15.9,-3.06,-1.77,13.62,17.53,0.33,-3.57,"{'split_6_final': {'Low': 'ElasticNet_CS', 'Medium': 'ElasticNet_CS', 'High': 'ElasticNet_CS'}}"
+post_hoc_6,5,splits_2_to_6 (2021-2025 H1),28.0,19.38,1.25,0.86,-14.48,8.2,16.4,2.06,1.03,17.83,17.03,1.54,2.35,"{'split_6_final': {'Low': 'RF_Raw', 'Medium': 'RF_Raw', 'High': 'GRU_Huber_CS'}}"
+post_hoc_6,10,splits_2_to_6 (2021-2025 H1),28.0,18.54,1.21,0.81,-15.43,7.6,15.2,1.24,0.56,16.91,17.16,1.63,1.38,"{'split_6_final': {'Low': 'ANN_RankMLP_CS', 'Medium': 'RF_Raw', 'High': 'GRU_Huber_CS'}}"
+post_hoc_6,20,splits_2_to_6 (2021-2025 H1),28.0,17.67,1.12,0.74,-16.72,7.9,15.7,0.72,0.3,16.43,16.99,1.23,0.67,"{'split_6_final': {'Low': 'CatBoost_Rank_CS', 'Medium': 'XGB_Rank_CS', 'High': 'GRU_Huber_CS'}}"
+prespec_all_22_ml,1,splits_2_to_6 (2021-2025 H1),28.0,14.94,1.03,0.62,-16.75,8.2,16.3,-2.22,-1.32,13.62,17.53,1.31,-2.59,"{'split_6_final': {'Low': 'ElasticNet_CS', 'Medium': 'XGB_Cls_Base36', 'High': 'LGBM_Cls_CS'}}"
+prespec_all_22_ml,5,splits_2_to_6 (2021-2025 H1),28.0,18.95,1.23,0.83,-14.78,8.3,16.7,1.71,0.89,17.83,17.03,1.11,1.92,"{'split_6_final': {'Low': 'LGBM_Cls_CS', 'Medium': 'LogReg_Raw', 'High': 'GRU_Huber_CS'}}"
+prespec_all_22_ml,10,splits_2_to_6 (2021-2025 H1),28.0,16.7,1.11,0.71,-15.61,7.8,15.6,-0.35,-0.17,16.91,17.16,-0.21,-0.46,"{'split_6_final': {'Low': 'CatBoost_Huber_CS', 'Medium': 'XGB_Cls_Base36', 'High': 'GRU_Huber_CS'}}"
+prespec_all_22_ml,20,splits_2_to_6 (2021-2025 H1),28.0,15.67,1.04,0.64,-14.42,8.1,16.1,-1.05,-0.44,16.43,16.99,-0.76,-1.32,"{'split_6_final': {'Low': 'XGB_Huber_CS', 'Medium': 'XGB_Cls_Base36', 'High': 'XGB_Cls_Base36'}}"

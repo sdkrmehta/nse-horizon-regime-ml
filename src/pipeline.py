@@ -31,8 +31,13 @@ Usage:
 """
 
 import sys
+import json
+import time
+import platform
+import subprocess
 import argparse
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Ensure project root is in sys.path
@@ -58,7 +63,7 @@ STEPS = [
     ("shap_explainability",       "src.shap_explainability",       "Stage 7: SHAP Feature Importance (75-feat Raw+CS)"),
     ("regression_metrics",        "src.regression_metrics",        "Stage 8: Track B Calibration & Regression Metrics"),
     ("ablation_xgb_fixed",        "src.ablation_xgb_fixed",        "Stage 9: Track A Fixed-Tree XGB Feature Ablation"),
-    ("rq4_leakage_ablation",      "src.rq4_leakage_ablation",      "Stage 10: Track A 5-Protocol RQ4 Leakage Ablation"),
+    ("rq4_leakage_ablation",      "src.rq4_leakage_ablation",      "Stage 10: Track A 6-Protocol RQ4 Leakage Ablation"),
     ("v2_comprehensive_analysis", "src.v2_comprehensive_analysis", "Stage 11: Track A v2 Comprehensive Audit"),
     ("generate_v2_figures",       "src.generate_v2_figures",       "Stage 12: Track A v2 Figures (v2_fig1..8)"),
     ("report_generator",          "src.report_generator",          "Stage 13: Track B Figures & Final Markdown Report"),
@@ -102,6 +107,37 @@ def run_step(step_name: str, module_path: str, description: str):
         raise
 
 
+def _write_experiment_log(steps_run: list[dict], total_sec: float):
+    log_dir = PROJECT_ROOT / "results" / "experiment_log"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        git_sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=PROJECT_ROOT, text=True
+        ).strip()
+    except Exception:
+        git_sha = "unknown"
+    pkgs = {}
+    for pkg in ("numpy", "pandas", "scipy", "sklearn", "xgboost", "lightgbm", "torch", "shap", "matplotlib"):
+        try:
+            mod = __import__(pkg)
+            pkgs[pkg] = getattr(mod, "__version__", "unknown")
+        except Exception:
+            pkgs[pkg] = "not_installed"
+    payload = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "git_head": git_sha,
+        "packages": pkgs,
+        "total_runtime_sec": round(total_sec, 2),
+        "steps": steps_run,
+    }
+    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out_path = log_dir / f"run_{ts_tag}.json"
+    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    logger.info("Saved experiment log: %s", out_path)
+
+
 def main():
     all_steps = STEPS + OPTIONAL_STEPS
     step_choices = [s[0] for s in all_steps] + list(STEP_ALIASES.keys())
@@ -113,17 +149,24 @@ def main():
     )
     args = parser.parse_args()
 
+    t_start = time.time()
+    steps_log = []
     if args.step:
         target_step = STEP_ALIASES.get(args.step, args.step)
         for name, mod, desc in all_steps:
             if name == target_step:
+                t0 = time.time()
                 run_step(name, mod, desc)
+                steps_log.append({"step": name, "runtime_sec": round(time.time() - t0, 2), "status": "ok"})
                 break
     else:
         logger.info("Starting full pipeline execution (%d steps)...", len(STEPS))
         for name, mod, desc in STEPS:
+            t0 = time.time()
             run_step(name, mod, desc)
+            steps_log.append({"step": name, "runtime_sec": round(time.time() - t0, 2), "status": "ok"})
         logger.info("All pipeline steps completed successfully!")
+    _write_experiment_log(steps_log, time.time() - t_start)
 
 
 if __name__ == "__main__":

@@ -126,6 +126,19 @@ def write_collapse_diagnostics():
     logger.info("Saved %s (%d rows)", OUT_COLLAPSE, len(cdf))
 
 
+def bh_fdr(pvals: np.ndarray) -> np.ndarray:
+    m = len(pvals)
+    order = np.argsort(pvals)
+    qvals = np.empty(m, dtype=float)
+    prev = 1.0
+    for r in range(m - 1, -1, -1):
+        idx = order[r]
+        q = min(prev, float(pvals[idx]) * m / (r + 1))
+        qvals[idx] = q
+        prev = q
+    return qvals
+
+
 def main():
     t0 = time.time()
     logger.info("=" * 72)
@@ -235,8 +248,11 @@ def main():
             )
 
     out_df = pd.DataFrame(records)
+    out_df["diff_bh_q_8"] = np.round(bh_fdr(out_df["diff_nw_p"].values), 4)
+    out_df["diff_bonf_8"] = np.round(np.minimum(1.0, out_df["diff_nw_p"].values * len(out_df)), 4)
     out_df.to_csv(OUT_ABL, index=False)
-    logger.info("Saved %s (%d rows) in %.1fs", OUT_ABL, len(out_df), time.time() - t0)
+    n_bh = int((out_df["diff_bh_q_8"] < 0.05).sum())
+    logger.info("Saved %s (%d rows | BH-FDR q<0.05: %d/%d) in %.1fs", OUT_ABL, len(out_df), n_bh, len(out_df), time.time() - t0)
 
 
 if __name__ == "__main__":

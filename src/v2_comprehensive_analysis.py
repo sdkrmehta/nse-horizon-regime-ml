@@ -89,6 +89,56 @@ def daily_spearman_series(df_sub: pd.DataFrame, score_col: str, ret_col: str) ->
     return (agg["num"] / denom.replace(0, np.nan)).dropna()
 
 
+def moving_block_bootstrap_regime_wald(
+    ics: pd.Series,
+    reg_s: pd.Series,
+    block_len: int,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """Joint 2-df moving-block-bootstrap Wald test for H0: E[IC|Low] = E[IC|Med] = E[IC|High].
+    Resamples the joint (IC, mkt_regime) daily timeline in contiguous blocks so serial
+    correlation, overlapping horizons, and cross-regime dependence are preserved."""
+    al = pd.concat([ics.rename("ic"), reg_s.rename("reg")], axis=1).dropna().sort_index()
+    vals = al["ic"].to_numpy(dtype=np.float64)
+    regs = al["reg"].to_numpy(dtype=np.int64)
+    n = len(vals)
+    if n < 60:
+        return np.nan, np.nan
+    obs_m = np.array([vals[regs == k].mean() if (regs == k).sum() >= 5 else np.nan for k in (0, 1, 2)])
+    if not np.all(np.isfinite(obs_m)):
+        return np.nan, np.nan
+    obs_d = np.array([obs_m[0] - obs_m[1], obs_m[2] - obs_m[1]])
+
+    rng = np.random.default_rng(seed)
+    bl = max(int(block_len), 5)
+    n_blocks = int(np.ceil(n / bl))
+    max_start = max(n - bl, 1)
+    boot_d = np.empty((n_boot, 2), dtype=np.float64)
+    valid = 0
+    for _ in range(n_boot):
+        starts = rng.integers(0, max_start + 1, size=n_blocks)
+        idx = np.concatenate([np.arange(s, s + bl) for s in starts])[:n]
+        bv = vals[idx]
+        br = regs[idx]
+        c0 = br == 0; c1 = br == 1; c2 = br == 2
+        if c0.sum() < 5 or c1.sum() < 5 or c2.sum() < 5:
+            continue
+        m0, m1, m2 = bv[c0].mean(), bv[c1].mean(), bv[c2].mean()
+        boot_d[valid, 0] = m0 - m1
+        boot_d[valid, 1] = m2 - m1
+        valid += 1
+    if valid < 100:
+        return np.nan, np.nan
+    cov = np.cov(boot_d[:valid], rowvar=False, ddof=1)
+    try:
+        w_stat = float(obs_d @ np.linalg.pinv(cov) @ obs_d)
+        p_val = float(1.0 - stats.chi2.cdf(max(w_stat, 0.0), df=2))
+        return w_stat, p_val
+    except np.linalg.LinAlgError:
+        return np.nan, np.nan
+
+
 def bh_fdr(pvals: np.ndarray) -> np.ndarray:
     m = len(pvals)
     order = np.argsort(pvals)
@@ -431,7 +481,7 @@ def main():
                 if np.isfinite(mu) and np.isfinite(se) and se > 0:
                     reg_means.append(mu)
                     reg_vars.append(se ** 2)
-            # Wald / Cochran Q test for heterogeneity across Low/Med/High market regimes
+            # Naive Cochran Q (diagnostic only — ignores cross-regime dependence & gaps)
             if len(reg_means) == 3:
                 w = np.array([1.0 / v for v in reg_vars])
                 mu_bar = np.sum(w * np.array(reg_means)) / np.sum(w)
@@ -442,12 +492,26 @@ def main():
             else:
                 row["het_Q"] = np.nan
                 row["het_p"] = np.nan
+            # Joint moving-block-bootstrap Wald test (preserves dependence, overlap & calendar gaps)
+            bw_stat, bw_p = moving_block_bootstrap_regime_wald(
+                ics_full, d_reg, block_len=max(int(h) + 2, 10), n_boot=1000, seed=42 + h
+            )
+            row["boot_wald_stat"] = round(bw_stat, 2) if np.isfinite(bw_stat) else np.nan
+            row["boot_wald_p"] = round(bw_p, 4) if np.isfinite(bw_p) else np.nan
             reg_rows.append(row)
 
     reg_df = pd.DataFrame(reg_rows)
+    reg_df["het_q_60"] = np.round(bh_fdr(reg_df["het_p"].fillna(1.0).values), 4)
+    reg_df["boot_wald_q_60"] = np.round(bh_fdr(reg_df["boot_wald_p"].fillna(1.0).values), 4)
     reg_df.to_csv(OUT_DIR / "v2_regime_analysis.csv", index=False)
     n_het = int((reg_df["het_p"] < 0.05).sum())
-    logger.info("Saved v2_regime_analysis.csv (%d rows, het_p<0.05: %d/%d)", len(reg_df), n_het, len(reg_df))
+    n_het_q = int((reg_df["het_q_60"] < 0.05).sum())
+    n_bw = int((reg_df["boot_wald_p"] < 0.05).sum())
+    n_bw_q = int((reg_df["boot_wald_q_60"] < 0.05).sum())
+    logger.info(
+        "Saved v2_regime_analysis.csv (%d rows | Q p<0.05: %d/%d, q<0.05: %d/%d | MBB Wald p<0.05: %d/%d, q<0.05: %d/%d)",
+        len(reg_df), n_het, len(reg_df), n_het_q, len(reg_df), n_bw, len(reg_df), n_bw_q, len(reg_df),
+    )
 
     # ── 4. Formal v2 Horizon Ranking Concordance (RQ2 / H2, UNROUNDED ICs) ───
     def _kendall_w_tie_corr(piv_sub: pd.DataFrame) -> tuple[float, float, float, int]:
@@ -492,71 +556,73 @@ def main():
     stk_o["fwd_open_ret_1d"] = stk_o.groupby("Ticker")["adj_open"].shift(-2) / stk_o.groupby("Ticker")["adj_open"].shift(-1) - 1.0
     r1_open = stk_o.pivot_table(index="Date", columns="Ticker", values="fwd_open_ret_1d", aggfunc="first")
 
-    route_candidates = ["RF_Raw", "XGB_Rank_CS", "ElasticNet_CS", "CatBoost_Rank_CS", "GRU_Huber_CS", "ANN_RankMLP_CS"]
+    route_pools = [
+        ("post_hoc_6", ["RF_Raw", "XGB_Rank_CS", "ElasticNet_CS", "CatBoost_Rank_CS", "GRU_Huber_CS", "ANN_RankMLP_CS"]),
+        ("prespec_all_22_ml", sorted(m for m in all_base["model"].unique() if m not in {"Reversal2d", "Mom20d"})),
+    ]
     route_rows = []
-    for h in HORIZONS:
-        sub_h = ab_reg[(ab_reg["horizon"] == h) & (ab_reg["model"].isin(route_candidates))].copy()
-        uniq_d = np.sort(sub_h["Date"].unique())
-        w_parts = []
-        picks_log = []
-        for idx_s in range(1, len(SPLITS)):
-            sp = SPLITS[idx_s]
-            cur_df = sub_h[sub_h["split"] == sp]
-            cur_start = pd.Timestamp(cur_df["Date"].min())
-            ts_pos = int(np.searchsorted(uniq_d, np.datetime64(cur_start), side="left"))
-            purge_dt = pd.Timestamp(uniq_d[max(ts_pos - h - 1, 0)])
-            past_df = sub_h[sub_h["split"].isin(SPLITS[:idx_s]) & (sub_h["Date"] <= purge_dt)]
-            best_by_reg = {}
-            for rid in [0, 1, 2]:
-                pr = past_df[past_df["mkt_regime"] == rid]
-                if pr["Date"].nunique() < 20:
-                    best_by_reg[rid] = "RF_Raw"
-                else:
-                    scores = {m: daily_spearman_series(pr[pr["model"] == m], "signal_score", "fwd_return").mean() for m in route_candidates}
-                    best_by_reg[rid] = max(scores, key=lambda k: scores[k] if np.isfinite(scores[k]) else -1e9)
-            picks_log.append({sp: {REGIME_NAMES[k]: v for k, v in best_by_reg.items()}})
-            # Route daily score matrix strictly by date's causal mkt_regime
-            piv_map = {m: cur_df[cur_df["model"] == m].pivot_table(index="Date", columns="Ticker", values="signal_score").rank(axis=1, pct=True) - 0.5 for m in route_candidates}
-            d_reg_sp = cur_df.drop_duplicates("Date").set_index("Date")["mkt_regime"]
-            routed_rows = []
-            for d in sorted(cur_df["Date"].unique()):
-                rid = d_reg_sp.get(d, 1)
-                mdl = best_by_reg.get(int(rid), "RF_Raw") if pd.notna(rid) else "RF_Raw"
-                routed_rows.append(piv_map[mdl].loc[d])
-            w_parts.append(pd.DataFrame(routed_rows, index=sorted(cur_df["Date"].unique())))
+    for pool_label, route_candidates in route_pools:
+        for h in HORIZONS:
+            sub_h = ab_reg[(ab_reg["horizon"] == h) & (ab_reg["model"].isin(route_candidates))].copy()
+            uniq_d = np.sort(sub_h["Date"].unique())
+            w_parts = []
+            picks_log = []
+            for idx_s in range(1, len(SPLITS)):
+                sp = SPLITS[idx_s]
+                cur_df = sub_h[sub_h["split"] == sp]
+                cur_start = pd.Timestamp(cur_df["Date"].min())
+                ts_pos = int(np.searchsorted(uniq_d, np.datetime64(cur_start), side="left"))
+                purge_dt = pd.Timestamp(uniq_d[max(ts_pos - h - 1, 0)])
+                past_df = sub_h[sub_h["split"].isin(SPLITS[:idx_s]) & (sub_h["Date"] <= purge_dt)]
+                best_by_reg = {}
+                for rid in [0, 1, 2]:
+                    pr = past_df[past_df["mkt_regime"] == rid]
+                    if pr["Date"].nunique() < 20:
+                        best_by_reg[rid] = "RF_Raw"
+                    else:
+                        scores = {m: daily_spearman_series(pr[pr["model"] == m], "signal_score", "fwd_return").mean() for m in route_candidates}
+                        best_by_reg[rid] = max(scores, key=lambda k: scores[k] if np.isfinite(scores[k]) else -1e9)
+                picks_log.append({sp: {REGIME_NAMES[k]: v for k, v in best_by_reg.items()}})
+                piv_map = {m: cur_df[cur_df["model"] == m].pivot_table(index="Date", columns="Ticker", values="signal_score").rank(axis=1, pct=True) - 0.5 for m in route_candidates}
+                d_reg_sp = cur_df.drop_duplicates("Date").set_index("Date")["mkt_regime"]
+                routed_rows = []
+                for d in sorted(cur_df["Date"].unique()):
+                    rid = d_reg_sp.get(d, 1)
+                    mdl = best_by_reg.get(int(rid), "RF_Raw") if pd.notna(rid) else "RF_Raw"
+                    routed_rows.append(piv_map[mdl].loc[d])
+                w_parts.append(pd.DataFrame(routed_rows, index=sorted(cur_df["Date"].unique())))
 
-        routed_scores = pd.concat(w_parts).sort_index()
-        sel_r = topk_weights_tie_fair(routed_scores, k=5).rolling(20, min_periods=1).mean()
-        ew_h = r1_close.reindex(sel_r.index).mean(axis=1).fillna(0.0)
-        net_r, turn_r = simulate_weights(sel_r, r1_close, 28.0, 0.0)
-        mu_d, _, nw_t_r, _, _ = newey_west_stats((net_r - ew_h).values)
-        cagr_r = float((1 + net_r).prod() ** (TRADING_DAYS / len(net_r)) - 1) * 100
-        vol_r = float(net_r.std() * np.sqrt(TRADING_DAYS))
-        sh_r = float(net_r.mean() * TRADING_DAYS / vol_r)
-        sh6_r = float((net_r.mean() * TRADING_DAYS - RF_ANNUAL) / vol_r)
-        eq_r = (1 + net_r).cumprod()
-        dd_r = float((eq_r / eq_r.cummax() - 1).min()) * 100
+            routed_scores = pd.concat(w_parts).sort_index()
+            sel_r = topk_weights_tie_fair(routed_scores, k=5).rolling(20, min_periods=1).mean()
+            ew_h = r1_close.reindex(sel_r.index).mean(axis=1).fillna(0.0)
+            net_r, turn_r = simulate_weights(sel_r, r1_close, 28.0, 0.0)
+            mu_d, _, nw_t_r, _, _ = newey_west_stats((net_r - ew_h).values)
+            cagr_r = float((1 + net_r).prod() ** (TRADING_DAYS / len(net_r)) - 1) * 100
+            vol_r = float(net_r.std() * np.sqrt(TRADING_DAYS))
+            sh_r = float(net_r.mean() * TRADING_DAYS / vol_r)
+            sh6_r = float((net_r.mean() * TRADING_DAYS - RF_ANNUAL) / vol_r)
+            eq_r = (1 + net_r).cumprod()
+            dd_r = float((eq_r / eq_r.cummax() - 1).min()) * 100
 
-        # Compare vs global RF_Raw over exact same splits 2..6
-        rf_s = sub_h[(sub_h["model"] == "RF_Raw") & (sub_h["split"] != "split_1")].pivot_table(index="Date", columns="Ticker", values="signal_score").reindex(sel_r.index)
-        w_rf = topk_weights_tie_fair(rf_s, k=5).rolling(20, min_periods=1).mean()
-        net_rf, _ = simulate_weights(w_rf, r1_close, 28.0, 0.0)
-        cagr_rf = float((1 + net_rf).prod() ** (TRADING_DAYS / len(net_rf)) - 1) * 100
-        cagr_ew = float((1 + ew_h).prod() ** (TRADING_DAYS / len(ew_h)) - 1) * 100
-        route_rows.append({
-            "horizon": h, "eval_period": "splits_2_to_6 (2021-2025 H1)", "rt_bps": 28.0,
-            "routed_cagr_pct": round(cagr_r, 2), "routed_sharpe": round(sh_r, 2),
-            "routed_sharpe_rf6": round(sh6_r, 2), "routed_max_dd_pct": round(dd_r, 2),
-            "routed_turn_x_yr": round(0.5 * float(turn_r.mean() * TRADING_DAYS), 1),
-            "routed_two_way_turn_x_yr": round(float(turn_r.mean() * TRADING_DAYS), 1),
-            "alpha_vs_ew_pct": round(float(mu_d * TRADING_DAYS * 100), 2),
-            "alpha_nw_t": round(nw_t_r, 2),
-            "global_rf_cagr_pct": round(cagr_rf, 2), "ew_bh_cagr_pct": round(cagr_ew, 2),
-            "vs_global_rf_pp": round(cagr_r - cagr_rf, 2), "vs_ew_pp": round(cagr_r - cagr_ew, 2),
-            "last_split_picks": str(picks_log[-1]),
-        })
+            rf_s = sub_h[(sub_h["model"] == "RF_Raw") & (sub_h["split"] != "split_1")].pivot_table(index="Date", columns="Ticker", values="signal_score").reindex(sel_r.index)
+            w_rf = topk_weights_tie_fair(rf_s, k=5).rolling(20, min_periods=1).mean()
+            net_rf, _ = simulate_weights(w_rf, r1_close, 28.0, 0.0)
+            cagr_rf = float((1 + net_rf).prod() ** (TRADING_DAYS / len(net_rf)) - 1) * 100
+            cagr_ew = float((1 + ew_h).prod() ** (TRADING_DAYS / len(ew_h)) - 1) * 100
+            route_rows.append({
+                "pool": pool_label, "horizon": h, "eval_period": "splits_2_to_6 (2021-2025 H1)", "rt_bps": 28.0,
+                "routed_cagr_pct": round(cagr_r, 2), "routed_sharpe": round(sh_r, 2),
+                "routed_sharpe_rf6": round(sh6_r, 2), "routed_max_dd_pct": round(dd_r, 2),
+                "routed_turn_x_yr": round(0.5 * float(turn_r.mean() * TRADING_DAYS), 1),
+                "routed_two_way_turn_x_yr": round(float(turn_r.mean() * TRADING_DAYS), 1),
+                "alpha_vs_ew_pct": round(float(mu_d * TRADING_DAYS * 100), 2),
+                "alpha_nw_t": round(nw_t_r, 2),
+                "global_rf_cagr_pct": round(cagr_rf, 2), "ew_bh_cagr_pct": round(cagr_ew, 2),
+                "vs_global_rf_pp": round(cagr_r - cagr_rf, 2), "vs_ew_pp": round(cagr_r - cagr_ew, 2),
+                "last_split_picks": str(picks_log[-1]),
+            })
     pd.DataFrame(route_rows).to_csv(OUT_DIR / "v2_regime_conditional_routing.csv", index=False)
-    logger.info("Saved v2_regime_conditional_routing.csv (%d rows)", len(route_rows))
+    logger.info("Saved v2_regime_conditional_routing.csv (%d rows across 2 pools)", len(route_rows))
 
     # ── 6. Strategy Audit: ^NSEI (PR), EW-15 (PR & TR), Costs (23/28/35), O2O, Factors, DSR ──
     # Price-return (Close, ex-dividends) vs Total-return (Adj Close, incl. dividends)
@@ -588,10 +654,38 @@ def main():
     n_full_pool = len(ir_pool)
     ir_var_d = float(np.var(ir_pool / np.sqrt(TRADING_DAYS), ddof=1))
 
+    # Count actual unique strategies across ALL 3 grids (full search-space multiple-testing count)
     top5_pool_df = full_pool_df[full_pool_df["rule"] == "Top5_Tranche_20d"]
-    ir_pool_t20 = top5_pool_df["ir"].dropna().values
-    n_t20_pool = len(ir_pool_t20)
-    ir_var_d_t20 = float(np.var(ir_pool_t20 / np.sqrt(TRADING_DAYS), ddof=1))
+    n_t20_pool = len(top5_pool_df)
+    cf_path = ROOT / "artifacts/upgraded_models/cross_family_strategy_grid.csv"
+    mg_path = ROOT / "artifacts/upgraded_models/mega_ensemble/mega_strategy_grid.csv"
+    all_grid_dfs = [sg5] + ([pd.read_csv(cf_path)] if cf_path.is_file() else []) + ([pd.read_csv(mg_path)] if mg_path.is_file() else [])
+    s_keys_28, s_keys_all = set(), set()
+    for gd in all_grid_dfs:
+        sub28 = gd[(gd["rt_bps"] == rt_ref) & (gd["cash_pct"] == 0.0)]
+        for _, rr in sub28.iterrows():
+            s_keys_28.add((int(rr["horizon"]), rr["model"], rr["rule"]))
+        for _, rr in gd.iterrows():
+            s_keys_all.add((int(rr["horizon"]), rr["model"], rr["rule"], float(rr["rt_bps"]), float(rr["cash_pct"])))
+    n_all_grids_28 = len(s_keys_28)
+    n_total_grid_configs = len(s_keys_all)
+
+    # Unrounded IR pools for Top5_Tranche_20d (both plain and NW-HAC consistent!)
+    t20_unr_irs, t20_unr_irs_nw = [], []
+    for _, rr in top5_pool_df.iterrows():
+        h_r, m_r = int(rr["horizon"]), rr["model"]
+        sp_r = p05[(p05["horizon"] == h_r) & (p05["model"] == m_r)].pivot_table(index="Date", columns="Ticker", values="signal_score").sort_index()
+        w_r = topk_weights_tie_fair(sp_r, k=5).rolling(20, min_periods=1).mean()
+        net_r, _ = simulate_weights(w_r, r1_close, rt_ref, 0.0)
+        ew_r = r1_close.reindex(w_r.index).mean(axis=1).fillna(0.0)
+        d_r = (net_r - ew_r).dropna()
+        if d_r.std() > 0:
+            t20_unr_irs.append(float(d_r.mean() / d_r.std()))
+            mu_r, se_nw_r, _, _, n_r = newey_west_stats(d_r.values)
+            if np.isfinite(se_nw_r) and se_nw_r > 0:
+                t20_unr_irs_nw.append(float(mu_r / (se_nw_r * np.sqrt(n_r))))
+    ir_var_d_t20 = float(np.var(t20_unr_irs, ddof=1))
+    ir_var_d_t20_nw = float(np.var(t20_unr_irs_nw, ddof=1))
 
     # Unified 96-strategy tie-fair Top5_Tranche_20d pool across ALL 24 base models x 4 horizons (NB04+05+06)
     uni_irs = []
@@ -607,11 +701,13 @@ def main():
     n_uni_pool = len(uni_irs_arr)
     ir_var_d_uni = float(np.var(uni_irs_arr / np.sqrt(TRADING_DAYS), ddof=1))
     logger.info(
-        "DSR IR pools (28 bps) | full NB05 n=%d std=%.3f | NB05 Top5Tr20 n=%d std=%.3f | unified 24x4 Top5Tr20 n=%d std=%.3f",
+        "DSR IR pools (28 bps) | full NB05 n=%d std=%.3f | NB05 Top5Tr20 unrounded n=%d std=%.3f (NW std=%.3f) | unified 24x4 n=%d std=%.3f | all-grid 28bps=%d (total configs=%d)",
         n_full_pool, float(np.sqrt(ir_var_d * TRADING_DAYS)),
-        n_t20_pool, float(np.sqrt(ir_var_d_t20 * TRADING_DAYS)),
+        n_t20_pool, float(np.sqrt(ir_var_d_t20 * TRADING_DAYS)), float(np.sqrt(ir_var_d_t20_nw * TRADING_DAYS)),
         n_uni_pool, float(np.sqrt(ir_var_d_uni * TRADING_DAYS)),
+        n_all_grids_28, n_total_grid_configs,
     )
+    const_days_map = {(int(r["horizon"]), str(r["model"])): int(r["n_const_days"]) for _, r in ic_df.iterrows()}
 
     # Vol-targeting scale strictly causal per split
     def get_vt_scale(idx_dates: pd.DatetimeIndex, df_src: pd.DataFrame, h: int, m: str) -> pd.Series:
@@ -700,7 +796,8 @@ def main():
             "dsr_full_N24": np.nan, "dsr_full_N124": np.nan, "dsr_full_Npool": np.nan,
             "dsr_t20_N24": np.nan, "dsr_t20_Npool": np.nan, "dsr_t20_N124": np.nan,
             "dsr_uni96_N24": np.nan, "dsr_uni96_N96": np.nan, "dsr_t20_nw_N24": np.nan,
-            "tie_days_pct": 0.0, "cagr_first_tie_diff_pp": 0.0,
+            "dsr_t20_nw_consistent_N24": np.nan, "dsr_full_Nall": np.nan,
+            "n_const_days": 0, "tie_days_pct": 0.0, "cagr_first_tie_diff_pp": 0.0,
         })
 
     for lbl, spiv, src_df, h, ref_m, vt, cash in candidates:
@@ -779,6 +876,8 @@ def main():
             dsr_uni_24 = psr(ir_d, expected_max_sr(24, ir_var_d_uni), len(diff_ew), sk_e, ku_e)
             dsr_uni_96 = psr(ir_d, expected_max_sr(n_uni_pool, ir_var_d_uni), len(diff_ew), sk_e, ku_e)
             dsr_t20_nw_24 = psr(ir_d_nw, expected_max_sr(24, ir_var_d_t20), len(diff_ew), sk_e, ku_e)
+            dsr_t20_nw_cons_24 = psr(ir_d_nw, expected_max_sr(24, ir_var_d_t20_nw), len(diff_ew), sk_e, ku_e)
+            dsr_full_all = psr(ir_d, expected_max_sr(n_all_grids_28, ir_var_d), len(diff_ew), sk_e, ku_e)
             two_way_ann = float(turn.mean() * TRADING_DAYS)
 
             audit_rows.append({
@@ -811,6 +910,9 @@ def main():
                 "dsr_uni96_N24": round(dsr_uni_24, 3),
                 "dsr_uni96_N96": round(dsr_uni_96, 3),
                 "dsr_t20_nw_N24": round(dsr_t20_nw_24, 3),
+                "dsr_t20_nw_consistent_N24": round(dsr_t20_nw_cons_24, 3),
+                "dsr_full_Nall": round(dsr_full_all, 3),
+                "n_const_days": const_days_map.get((int(h), str(ref_m)), 0),
                 "tie_days_pct": round(tie_frac, 1),
                 "cagr_first_tie_diff_pp": round(cagr_first - cagr, 2),
             })
@@ -978,6 +1080,11 @@ def main():
         "horizon_ml22_kendall_W": round(W_ml, 4),
         "horizon_ml22_kendall_p": round(p_ml, 4),
         "regime_het_p05_count": f"{n_het}/{len(reg_df)}",
+        "regime_het_q60_count": f"{n_het_q}/{len(reg_df)}",
+        "regime_het_min_q60": round(float(reg_df["het_q_60"].min()), 4),
+        "regime_mbb_wald_p05_count": f"{n_bw}/{len(reg_df)}",
+        "regime_mbb_wald_q60_count": f"{n_bw_q}/{len(reg_df)}",
+        "regime_mbb_wald_min_q60": round(float(reg_df["boot_wald_q_60"].min()), 4),
         "stale_bar_max_abs_delta_ic": round(float(sens_df["delta_ic"].abs().max()), 5),
         "stale_bar_worst_model": str(worst_sens["model"]),
         "stale_bar_worst_horizon": int(worst_sens["horizon"]),
@@ -1005,6 +1112,11 @@ def main():
         "max_dsr_uni96_N24": round(float(sa28["dsr_uni96_N24"].max()), 3),
         "max_dsr_uni96_N96": round(float(sa28["dsr_uni96_N96"].max()), 3),
         "max_dsr_t20_nw_N24": round(float(sa28["dsr_t20_nw_N24"].max()), 3),
+        "max_dsr_t20_nw_consistent_N24": round(float(sa28["dsr_t20_nw_consistent_N24"].max()), 3),
+        "dsr_t20_nw_ir_std_ann": round(float(np.sqrt(ir_var_d_t20_nw * TRADING_DAYS)), 3),
+        "n_all_grids_28bps": n_all_grids_28,
+        "n_total_grid_configs": n_total_grid_configs,
+        "max_dsr_full_Nall": round(float(sa28["dsr_full_Nall"].max()), 3),
     }
     with open(OUT_DIR / "v2_audit_summary.json", "w") as f:
         json.dump(summary, f, indent=2)

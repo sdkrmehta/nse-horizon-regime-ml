@@ -369,6 +369,22 @@ def main():
     agg_df.to_csv(out_agg, index=False)
     logger.info("  Saved: %s", out_agg)
 
+    # 3b. Sample-weighted pooled calibration metrics across all OOS rows
+    pooled_rows = []
+    for horizon in [1, 5]:
+        for model in MODEL_ORDER:
+            sub = all_preds[(all_preds["horizon"] == horizon) & (all_preds["model"] == model)]
+            if sub.empty:
+                continue
+            met = compute_all_metrics(
+                sub["y_true_return"].values, sub["y_pred"].values,
+                sub["y_true_label"].values, sub["y_prob"].values,
+            )
+            pooled_rows.append({"horizon": horizon, "model": model, "n_rows": len(sub), "pred_source": sub["pred_source"].iloc[0], **met})
+    out_pooled = TABLES_DIR / "regression_metrics_pooled.csv"
+    pd.DataFrame(pooled_rows).to_csv(out_pooled, index=False)
+    logger.info("  Saved sample-weighted pooled metrics: %s", out_pooled)
+
     # 4. Print summary
     print_summary_table(agg_df)
 

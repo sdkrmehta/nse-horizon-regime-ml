@@ -15,6 +15,14 @@
     "ic_diff_max": 0.1189,
     "ic_diff_mean": 0.0425
   },
+  "Date_GroupKFold_OOS": {
+    "auc_diff_min": -0.006,
+    "auc_diff_max": 0.1611,
+    "auc_diff_mean": 0.0656,
+    "ic_diff_min": -0.0277,
+    "ic_diff_max": 0.1507,
+    "ic_diff_mean": 0.053
+  },
   "Unpurged_WF_ScalerLeak": {
     "auc_mean": 0.0004,
     "auc_median": 0.0003,

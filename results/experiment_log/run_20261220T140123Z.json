@@ -1,0 +1,25 @@
+{
+  "timestamp_utc": "2026-12-20T14:01:23.420265+00:00",
+  "python": "3.14.7",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "git_head": "59207f9",
+  "packages": {
+    "numpy": "2.5.0",
+    "pandas": "3.0.5",
+    "scipy": "1.18.1",
+    "sklearn": "1.9.0",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0",
+    "torch": "2.14.0+cpu",
+    "shap": "0.52.0",
+    "matplotlib": "3.11.1"
+  },
+  "total_runtime_sec": 0.45,
+  "steps": [
+    {
+      "step": "build_html_report",
+      "runtime_sec": 0.45,
+      "status": "ok"
+    }
+  ]
+}

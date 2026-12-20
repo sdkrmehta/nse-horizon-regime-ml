@@ -51,12 +51,13 @@ FEAT_PATH = ROOT / "data/processed/feature_list.txt"
 CFG_PATH = ROOT / "configs/experiment.yaml"
 OUT_CSV = ROOT / "results/tables/rq4_leakage_ablation.csv"
 OUT_SPLITS_CSV = ROOT / "results/tables/rq4_leakage_ablation_splits.csv"
+OUT_BOUNDARY_CSV = ROOT / "results/tables/rq4_boundary_effect.csv"
 OUT_SUMMARY_JSON = ROOT / "results/tables/rq4_summary.json"
 
 SEED = 42
 EMBARGO_DAYS = 5
 WF_PROTOCOLS = ["Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler", "Purged_Embargo_WF"]
-ALL_PROTOCOLS = ["Random_5Fold_CV", "Random_5Fold_Matched_OOS"] + WF_PROTOCOLS
+ALL_PROTOCOLS = ["Random_5Fold_CV", "Random_5Fold_Matched_OOS", "Date_GroupKFold_OOS"] + WF_PROTOCOLS
 
 
 def impute_and_scale(X_tr_raw: np.ndarray, X_te_raw: np.ndarray, fit_on_all: bool = False):
@@ -122,7 +123,7 @@ def eval_fold(model_fn, X_tr, y_tr, X_te, y_te, te_dates, te_rets):
 
 def main():
     logger.info("=" * 72)
-    logger.info("RQ4 DECOUPLED LEAKAGE ABLATION (4 protocols, mean + SD + paired tests)")
+    logger.info("RQ4 DECOUPLED LEAKAGE ABLATION (6 protocols + boundary-window diagnostic)")
     logger.info("=" * 72)
 
     with open(CFG_PATH) as f:
@@ -139,6 +140,7 @@ def main():
     all_dates = np.sort(np.unique(stk["Date"].values.astype("datetime64[ns]")))
     model_fns = get_models()
     split_rows = []
+    boundary_rows = []
 
     for h in horizons:
         r_col = f"fwd_return_{h}d"
@@ -169,7 +171,22 @@ def main():
                 met = eval_fold(m_fn, X_tr, y_oos[tr_i], X_te, y_oos[te_i], d_oos[te_i], ret_oos[te_i])
                 split_rows.append({"horizon": h, "model": m_name, "protocol": "Random_5Fold_Matched_OOS", "fold": f"fold_{fold_idx}", **met})
 
-        # Protocols 2-4: Walk-forward (decoupling scaler leak vs purge/embargo)
+        # Protocol 3: Shuffled Date-Grouped 5-Fold CV on 2020–2025 H1 OOS
+        # (blocks same-date cross-stock mkt_* leakage while keeping temporal/overlap mixing)
+        uniq_oos_d = np.unique(d_oos)
+        rng_d = np.random.default_rng(SEED)
+        perm_d = rng_d.permutation(uniq_oos_d)
+        date_folds = np.array_split(perm_d, 5)
+        for m_name, m_fn in model_fns.items():
+            for fold_idx, te_dates_arr in enumerate(date_folds, 1):
+                te_m_g = np.isin(d_oos, te_dates_arr)
+                tr_m_g = ~te_m_g
+                X_tr, X_te = impute_and_scale(X_oos[tr_m_g], X_oos[te_m_g], fit_on_all=True)
+                met = eval_fold(m_fn, X_tr, y_oos[tr_m_g], X_te, y_oos[te_m_g], d_oos[te_m_g], ret_oos[te_m_g])
+                split_rows.append({"horizon": h, "model": m_name, "protocol": "Date_GroupKFold_OOS", "fold": f"fold_{fold_idx}", **met})
+
+        # Protocols 4-6: Walk-forward (decoupling scaler leak vs purge/embargo)
+        wf_preds_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
         for proto in WF_PROTOCOLS:
             for m_name, m_fn in model_fns.items():
                 for sc in splits:
@@ -187,12 +204,54 @@ def main():
                     te_mask = (sub["Date"] >= te_start) & (sub["Date"] <= te_end)
                     fit_all = proto == "Unpurged_WF_ScalerLeak"
                     X_tr, X_te = impute_and_scale(X_all[tr_mask], X_all[te_mask], fit_on_all=fit_all)
-                    met = eval_fold(m_fn, X_tr, y_all[tr_mask], X_te, y_all[te_mask], d_all[te_mask], ret_all[te_mask])
+                    mdl = m_fn()
+                    mdl.fit(X_tr, y_all[tr_mask])
+                    pr = np.clip(mdl.predict_proba(X_te)[:, 1], 1e-6, 1 - 1e-6)
+                    met = {
+                        "auc_raw": float(roc_auc_score(y_all[te_mask], pr)),
+                        "acc_raw": float(accuracy_score(y_all[te_mask], (pr >= 0.5).astype(int))),
+                        "log_loss": float(log_loss(y_all[te_mask], pr)),
+                        "cs_ic": float(compute_cs_ic(d_all[te_mask], pr - 0.5, ret_all[te_mask])),
+                    }
                     split_rows.append({"horizon": h, "model": m_name, "protocol": proto, "fold": sc["label"], **met})
+                    if proto in ("Unpurged_WF_CleanScaler", "Purged_Embargo_WF"):
+                        wf_preds_cache[(proto, m_name, sc["label"])] = (d_all[te_mask], y_all[te_mask], pr, ret_all[te_mask])
+
+        # Boundary-window diagnostic: first h trading dates after boundary vs interior days
+        for m_name in model_fns.keys():
+            for zone in ("boundary_first_h", "interior_rest"):
+                y_u, p_u, d_u, r_u = [], [], [], []
+                y_c, p_c, d_c, r_c = [], [], [], []
+                for sc in splits:
+                    du, yu, pu, ru = wf_preds_cache[("Unpurged_WF_CleanScaler", m_name, sc["label"])]
+                    dc, yc, pc, rc = wf_preds_cache[("Purged_Embargo_WF", m_name, sc["label"])]
+                    uniq_sp = np.sort(np.unique(du))
+                    bnd_dates = uniq_sp[: min(h, len(uniq_sp))]
+                    msk = np.isin(du, bnd_dates) if zone == "boundary_first_h" else ~np.isin(du, bnd_dates)
+                    if msk.sum() > 0:
+                        d_u.append(du[msk]); y_u.append(yu[msk]); p_u.append(pu[msk]); r_u.append(ru[msk])
+                        d_c.append(dc[msk]); y_c.append(yc[msk]); p_c.append(pc[msk]); r_c.append(rc[msk])
+                yu_a, pu_a = np.concatenate(y_u), np.concatenate(p_u)
+                yc_a, pc_a = np.concatenate(y_c), np.concatenate(p_c)
+                auc_u = float(roc_auc_score(yu_a, pu_a)) if len(np.unique(yu_a)) > 1 else np.nan
+                auc_c = float(roc_auc_score(yc_a, pc_a)) if len(np.unique(yc_a)) > 1 else np.nan
+                ic_u = float(compute_cs_ic(np.concatenate(d_u), pu_a - 0.5, np.concatenate(r_u)))
+                ic_c = float(compute_cs_ic(np.concatenate(d_c), pc_a - 0.5, np.concatenate(r_c)))
+                boundary_rows.append({
+                    "horizon": int(h), "model": m_name, "zone": zone, "n_rows": int(len(yu_a)),
+                    "n_dates": int(len(np.unique(np.concatenate(d_u)))),
+                    "unpurged_clean_auc": round(auc_u, 4), "purged_clean_auc": round(auc_c, 4),
+                    "auc_diff_unpurged_minus_purged": round(auc_u - auc_c, 4),
+                    "unpurged_clean_ic": round(ic_u, 4), "purged_clean_ic": round(ic_c, 4),
+                    "ic_diff_unpurged_minus_purged": round(ic_u - ic_c, 4),
+                })
         logger.info("Completed horizon %dd", h)
 
     sp_df = pd.DataFrame(split_rows)
     sp_df.to_csv(OUT_SPLITS_CSV, index=False)
+    bnd_df = pd.DataFrame(boundary_rows)
+    bnd_df.to_csv(OUT_BOUNDARY_CSV, index=False)
+    logger.info("Saved %s (%d rows)", OUT_BOUNDARY_CSV, len(bnd_df))
 
     # Summary with mean, std, and paired t-test vs Purged_Embargo_WF (for WF protocols)
     sum_rows = []
@@ -233,7 +292,7 @@ def main():
 
     # Compute exact unrounded aggregate stats across all 12 (horizon, model) pairs
     agg_summary = {}
-    for pr in ("Random_5Fold_CV", "Random_5Fold_Matched_OOS"):
+    for pr in ("Random_5Fold_CV", "Random_5Fold_Matched_OOS", "Date_GroupKFold_OOS"):
         d_auc_list, d_ic_list = [], []
         for (h, m_name), g in sp_df[sp_df["protocol"] == pr].groupby(["horizon", "model"]):
             cln = sp_df[(sp_df["horizon"] == h) & (sp_df["model"] == m_name) & (sp_df["protocol"] == "Purged_Embargo_WF")]

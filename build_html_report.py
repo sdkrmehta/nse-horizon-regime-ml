@@ -73,7 +73,7 @@ def main():
             figures_dir,
             "fig7_equity_curves.png",
             "Track B Equity Curves",
-            "Figure 4 (Track B): Net equity curves (1-day horizon, 28 bps RT) across 6 walk-forward splits (B&amp;H ≈ Naive).",
+            "Figure 4 (Track B): Net equity curves (1-day horizon, 28 bps RT) across 6 walk-forward splits (B&amp;H ≈ Naive; note 2020 COVID crash exceeds −37% despite −14.25% 6-split gross DD average).",
         )
         + fig_block(
             figures_dir,
@@ -123,7 +123,7 @@ def main():
             figures_dir,
             "v2_fig4_acc_cs_vs_raw.png",
             "v2 Base Rate Skew",
-            "v2 Figure 4: OOS (2020–2025 H1) structural target skew (raw UP &gt; 0% vs beat-CS-mean) and 20-day acc_raw vs acc_cs side-by-side (NB05 local).",
+            "v2 Figure 4: OOS (2020–2025 H1) structural target skew (Panel A: pooled rows) and 20-day acc_raw vs acc_cs side-by-side (Panel B: unweighted mean of 6 splits; split_6_final is half-year).",
         ),
     )
 
@@ -134,30 +134,30 @@ def main():
             figures_dir,
             "v2_fig5_equity_curves_v2.png",
             "v2 Equity Curves",
-            "v2 Figure 5: Daily MTM equity curves at 28 bps RT (rf = 6%), aligned to h=10 window (2020-01-01 to 2025-06-13, n=1,350), showing EW-15 TR, EW-15 PR (ex-dividends), and ^NSEI PR.",
+            "v2 Figure 5: Daily MTM equity curves at 28 bps RT (rf = 6%), aligned to h=10 window (2020-01-01 to 2025-06-13, n=1,350), showing EW-15 TR, EW-15 PR (ex-dividends), ^NSEI PR, and 1d Ensemble_CS EW_Pos (−4.6% / Sh6 −0.41 vs −4.31% / Sh6 −0.39 on h=1 1,359d window).",
         )
         + fig_block(
             figures_dir,
             "v2_fig6_strategy_risk_return.png",
             "v2 Risk-Return Frontier",
-            "v2 Figure 6: Tie-fair post-cost risk–return frontier across NB04+05+06 models (incl. EW-15 + VolTg 0 bps / 6% cash control) and controlled fixed-model turnover test.",
+            "v2 Figure 6: Tie-fair post-cost risk–return frontier across NB04+05+06 models († = partial early-stop collapse; incl. EW-15 + VolTg 0 bps / 6% cash control) and controlled fixed-model turnover test.",
         ),
     )
 
     html_body = inject_after_heading(
         html_body,
-        "9. Regime, Horizon &amp; Decoupled 5-Protocol RQ4 Leakage Ablation",
+        "9. Regime, Horizon &amp; Decoupled 6-Protocol RQ4 Leakage Ablation",
         fig_block(
             figures_dir,
             "v2_fig7_regime_analysis.png",
             "v2 Regime Analysis",
-            "v2 Figure 7: 1-day CS-IC by market volatility regime (±1.96 NW SE; Cochran Q p &lt; 0.05 in 2/60 tests) and matched market-vol regime-year confounding.",
+            "v2 Figure 7: 1-day CS-IC by market volatility regime (±1.96 NW SE; naive Q p &lt; 0.05: 2/60, q &lt; 0.05: 0/60; MBB joint Wald p/q reported in Section 9) and matched market-vol regime-year confounding.",
         )
         + fig_block(
             figures_dir,
             "v2_fig8_rq4_leakage_ablation.png",
             "RQ4 Leakage Ablation",
-            "v2 Figure 8: Decoupled 5-protocol RQ4 leakage ablation (incl. Random 5-Fold matched strictly to 2020–2025 H1 OOS) for ROC-AUC and CS-IC across 1d–20d.",
+            "v2 Figure 8: Decoupled 6-protocol RQ4 leakage ablation (incl. Random 5-Fold matched strictly to 2020–2025 H1 OOS and Date-GroupKFold blocking same-date cross-stock leakage) for ROC-AUC and CS-IC across 1d–20d.",
         ),
     )
 

@@ -305,7 +305,7 @@ def fig4_acc_cs_vs_raw():
     cs_up = [stk[f"fwd_cs_label_{h}d"].mean() for h in horizons]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.4, 5.7))
-    fig.suptitle("Why Raw Accuracy Looks Low for Cross-Sectional (_CS) Models (OOS 2020–2025 H1, NB05 Local)", fontsize=12.8, fontweight="bold")
+    fig.suptitle("Why Raw Accuracy Looks Low for Cross-Sectional (_CS) Models (OOS 2020–2025 H1)\nPanel A: Pooled OOS rows  |  Panel B: Unweighted mean across 6 splits (split_6_final = half-year)", fontsize=11.8, fontweight="bold")
 
     x = np.arange(len(horizons))
     w = 0.34
@@ -439,8 +439,8 @@ def fig5_equity_curves_v2():
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14.2, 9.1), sharex=True, gridspec_kw={"height_ratios": [2.25, 1.0]})
     fig.suptitle(
         "Post-Cost Daily MTM Equity Curves & Drawdowns (Corrected NSE Delivery RT = 28 bps, rf = 6%)\n"
-        f"Aligned to h=10 window ({idx.min().date()} to {idx.max().date()}, n={len(idx)}; slightly lower benchmarks than h=1 1,359d tables)",
-        fontsize=11.8, fontweight="bold",
+        f"Aligned to h=10 window ({idx.min().date()} to {idx.max().date()}, n={len(idx)}; shifts benchmarks and 1d Ensemble_CS vs h=1 1,359d tables)",
+        fontsize=11.6, fontweight="bold",
     )
     holdout_start = pd.Timestamp("2025-01-01")
     for ax in (ax1, ax2):
@@ -517,11 +517,14 @@ def fig6_strategy_risk_return():
     ax1.scatter([-ns_row["max_dd_pct"]], [ns_row["cagr_pct"]], c="#d62728", marker="D", s=100, zorder=6,
                 label=f"^NSEI PR ({ns_row['cagr_pct']:.1f}%, Sh6 {ns_row['sharpe_rf6']:.2f})")
 
-    # Annotate top 2 dynamically with clean non-overlapping offsets and subtle white boxes
+    # Annotate top 2 dynamically with collapse flag (†) and 2-decimal CAGR
+    ic_ref = pd.read_csv(TABLES_DIR / "v2_ic_stats_hac_fdr.csv")
+    coll_map = {(int(rr["horizon"]), str(rr["model"])): int(rr["n_const_days"]) for _, rr in ic_ref.iterrows()} if "n_const_days" in ic_ref.columns else {}
     top_t20 = mg[(mg["rule"] == "Top5_Tranche_20d") & (mg["rt_bps"] == PRIMARY_RT_BPS) & (mg["cash_pct"] == 0.0)].sort_values("cagr_pct", ascending=False).head(2)
     for idx_i, (_, r) in enumerate(top_t20.iterrows()):
         dx, dy = (-4.5, 0.7) if idx_i == 0 else (-5.2, -1.3)
-        ax1.annotate(f"{int(r['horizon'])}d {r['model']}\n({r['cagr_pct']:.1f}%, NW t={r['alpha_nw_t']:+.2f})",
+        dagger = "†" if coll_map.get((int(r["horizon"]), str(r["model"])), 0) > 0 else ""
+        ax1.annotate(f"{int(r['horizon'])}d {r['model']}{dagger}\n({r['cagr_pct']:.2f}%, NW t={r['alpha_nw_t']:+.2f})",
                      (-r["max_dd_pct"], r["cagr_pct"]), xytext=(-r["max_dd_pct"] + dx, r["cagr_pct"] + dy),
                      fontsize=7.3,
                      bbox=dict(facecolor="white", edgecolor="#cccccc", boxstyle="round,pad=0.22", alpha=0.92),
@@ -592,7 +595,7 @@ def fig7_regime_analysis():
     ax1.set_xticks(x)
     ax1.set_xticklabels(show, rotation=24, ha="right", fontsize=8.4)
     ax1.set_ylabel("Daily Cross-Sectional IC (±1.96 NW SE)")
-    ax1.set_title("A. 1d IC by Market-Vol Regime (Low Vol Point Est. Highest; Q p<0.05: 2/60)")
+    ax1.set_title("A. 1d IC by Market-Vol Regime (Q p<0.05: 2/60, q<0.05: 0/60; MBB Wald)")
     ax1.legend(fontsize=8.3, frameon=True, loc="upper right")
 
     # Panel B: stacked bar of DATE-LEVEL mkt_regime % per split (matches Panel A!)
@@ -632,6 +635,7 @@ def fig8_rq4_leakage_ablation():
     protos = [
         "Random_5Fold_CV",
         "Random_5Fold_Matched_OOS",
+        "Date_GroupKFold_OOS",
         "Unpurged_WF_ScalerLeak",
         "Unpurged_WF_CleanScaler",
         "Purged_Embargo_WF",
@@ -639,18 +643,19 @@ def fig8_rq4_leakage_ablation():
     plbls = [
         "Random 5-Fold\n(2015–2025, Leak)",
         "Random 5-Fold\n(2020–2025 H1, Leak)",
+        "Date-GroupKFold\n(2020–2025 H1, Leak)",
         "Unpurged WF\n(Scaler Leak)",
         "Unpurged WF\n(Train-Only Scaler)",
         "Purged+Embargo WF\n(Clean)",
     ]
-    pcols = ["#d62728", "#9467bd", "#ff7f0e", "#1f77b4", "#2ca02c"]
+    pcols = ["#d62728", "#9467bd", "#17becf", "#ff7f0e", "#1f77b4", "#2ca02c"]
     horizons = [1, 5, 10, 20]
     x = np.arange(len(horizons))
-    bw = 0.16
+    bw = 0.135
 
-    fig, axes = plt.subplots(2, 3, figsize=(16.5, 9.1), sharey="row")
+    fig, axes = plt.subplots(2, 3, figsize=(16.8, 9.2), sharey="row")
     fig.suptitle(
-        "RQ4 5-Protocol Decoupled Leakage Ablation: Mean ± 1 SD Across Folds/Splits (75 Features, Fixed Trees)\n"
+        "RQ4 6-Protocol Decoupled Leakage Ablation: Mean ± 1 SD Across Folds/Splits (75 Features, Fixed Trees)\n"
         "Top row: ROC-AUC (raw direction)  |  Bottom row: Daily Cross-Sectional Spearman IC",
         fontsize=12.6, fontweight="bold",
     )
@@ -667,9 +672,9 @@ def fig8_rq4_leakage_ablation():
                     continue
                 vals = [float(sub_p[sub_p["horizon"] == h][metric].iloc[0]) for h in horizons]
                 errs = [float(sub_p[sub_p["horizon"] == h][std_col].iloc[0]) for h in horizons]
-                ax.bar(x + (idx_p - 2.0) * bw, vals, width=bw, yerr=errs, capsize=1.8,
+                ax.bar(x + (idx_p - 2.5) * bw, vals, width=bw, yerr=errs, capsize=1.5,
                        label=pl if row_i == 0 else None, color=pc, edgecolor="#333333", lw=0.4,
-                       error_kw=dict(ecolor="#333333", lw=0.7))
+                       error_kw=dict(ecolor="#333333", lw=0.65))
             ax.axhline(hline, color="#111111", ls="--", lw=0.9)
             ax.set_xticks(x)
             ax.set_xticklabels([f"{h}d" for h in horizons])
@@ -684,7 +689,7 @@ def fig8_rq4_leakage_ablation():
     axes[1, 0].set_ylim(float((df["cs_ic"] - df["cs_ic_std"]).min()) - 0.02,
                         float((df["cs_ic"] + df["cs_ic_std"]).max()) + 0.03)
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=5, fontsize=8.1, frameon=True, bbox_to_anchor=(0.5, 0.005))
+    fig.legend(handles, labels, loc="lower center", ncol=6, fontsize=7.6, frameon=True, bbox_to_anchor=(0.5, 0.005))
 
     fig.tight_layout(rect=[0, 0.055, 1, 0.93])
     out = OUT_DIR / "v2_fig8_rq4_leakage_ablation.png"
