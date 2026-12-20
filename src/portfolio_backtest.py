@@ -16,9 +16,10 @@ Transaction Costs (from configs/costs.yaml — fixed BEFORE results seen):
   - Applied on TURNOVER only: cost = (entering_stocks + exiting_stocks) / total × half_RT
 
 For 5-day horizon:
-  - Non-overlapping windows: rebalance every 5 trading days
-  - Signal = mode of daily predictions over each 5-day window per stock
-  - Return = 5-day cumulative return for held stocks
+  - Causal non-overlapping windows: rebalance every 5 trading days
+  - Signal = y_pred available ON rebal_date only (no look-ahead mode)
+  - Return = 5-day cumulative return for held stocks (annualized with 252/5)
+  - Exact one-way weight turnover: sum(|w_t - w_{t-1}|) * half_RT
 
 Metrics computed per model × split × horizon:
   - Cumulative return
@@ -81,29 +82,35 @@ def load_configs():
 # ────────────────────────────────────────────────────────────
 TRADING_DAYS_PER_YEAR = 252
 
-def compute_portfolio_metrics(daily_returns: pd.Series, label: str = "") -> dict:
+def compute_portfolio_metrics(
+    period_returns: pd.Series,
+    label: str = "",
+    periods_per_year: float = TRADING_DAYS_PER_YEAR,
+) -> dict:
     """
-    Compute trading performance metrics from a series of daily portfolio returns.
+    Compute trading performance metrics from a series of periodic portfolio returns.
 
     Parameters
     ----------
-    daily_returns : pd.Series
-        Daily gross portfolio returns (as fractions, e.g. 0.01 = 1%).
+    period_returns : pd.Series
+        Gross or net returns per rebalancing period (as fractions, e.g. 0.01 = 1%).
     label : str
         Optional prefix for result keys.
+    periods_per_year : float
+        Number of rebalancing periods per trading year (252 for 1d, 252/5 for 5d).
     """
-    r = daily_returns.dropna()
+    r = period_returns.dropna()
     if len(r) == 0:
         return {}
 
     cum_ret      = (1 + r).prod() - 1
-    n_days       = len(r)
-    n_years      = n_days / TRADING_DAYS_PER_YEAR
-    cagr         = (1 + cum_ret) ** (1 / max(n_years, 1/252)) - 1
-    vol          = r.std() * np.sqrt(TRADING_DAYS_PER_YEAR)
-    sharpe       = (r.mean() * TRADING_DAYS_PER_YEAR) / vol if vol > 0 else 0.0
+    n_periods    = len(r)
+    n_years      = n_periods / periods_per_year
+    cagr         = (1 + cum_ret) ** (1 / max(n_years, 1 / periods_per_year)) - 1
+    vol          = r.std() * np.sqrt(periods_per_year)
+    sharpe       = (r.mean() * periods_per_year) / vol if vol > 0 else 0.0
 
-    # Maximum drawdown
+    # Maximum drawdown on actual compounded equity curve
     cum_curve = (1 + r).cumprod()
     peak      = cum_curve.cummax()
     dd        = (cum_curve - peak) / peak
@@ -119,7 +126,7 @@ def compute_portfolio_metrics(daily_returns: pd.Series, label: str = "") -> dict
         f"{prefix}max_dd":       round(max_dd,    4),
         f"{prefix}calmar":       round(calmar,    4) if not np.isnan(calmar) else None,
         f"{prefix}volatility":   round(vol,       4),
-        f"{prefix}n_days":       n_days,
+        f"{prefix}n_days":       n_periods,
         f"{prefix}n_years":      round(n_years,   3),
     }
 
@@ -132,149 +139,118 @@ def backtest_1d(
     half_rt_cost: float,
 ) -> tuple[dict, pd.Series, pd.Series]:
     """
-    Run daily-rebalancing backtest for the 1-day horizon.
-
-    Returns
-    -------
-    metrics : dict
-    gross_daily : pd.Series — daily gross returns
-    net_daily   : pd.Series — daily net returns (after transaction costs)
+    Run daily-rebalancing backtest for the 1-day horizon using exact
+    portfolio weight turnover: sum(|w_t - w_{t-1}|) * half_rt_cost.
     """
-    # Pivot: rows=Date, cols=Ticker, values=y_pred
     signal_pivot = preds.pivot_table(
         index="Date", columns="Ticker", values="y_pred", aggfunc="first"
     ).fillna(0)
 
-    # Pivot: rows=Date, cols=Ticker, values=fwd_return_1d
     return_pivot = preds.pivot_table(
         index="Date", columns="Ticker", values="fwd_return_1d", aggfunc="first"
     )
 
     dates = signal_pivot.index.sort_values()
-    gross_rets, net_rets = [], []
-    prev_positions = pd.Series(0.0, index=signal_pivot.columns)
+    gross_rets, net_rets, turnovers = [], [], []
+    prev_weights = pd.Series(0.0, index=signal_pivot.columns)
 
     for date in dates:
-        signals  = signal_pivot.loc[date]
+        signals  = signal_pivot.loc[date].astype(float)
         n_long   = signals.sum()
         fwd_rets = return_pivot.loc[date] if date in return_pivot.index else pd.Series(0.0, index=signal_pivot.columns)
 
         if n_long > 0:
-            # Equal-weight portfolio of all "buy" signals
-            weights = signals / n_long
-            gross_ret = (weights * fwd_rets.fillna(0)).sum()
-
-            # Transaction cost = half-RT cost × turnover fraction
-            turnover  = (signals != prev_positions).sum() / len(signals)
-            cost      = half_rt_cost * turnover
-            net_ret   = gross_ret - cost
+            weights   = signals / n_long
+            gross_ret = float((weights * fwd_rets.fillna(0)).sum())
         else:
-            # All in cash
+            weights   = pd.Series(0.0, index=signal_pivot.columns)
             gross_ret = 0.0
-            net_ret   = 0.0
-            turnover  = 0.0
+
+        # Exact one-way weight turnover (charges exits to cash properly)
+        turnover = float((weights - prev_weights).abs().sum())
+        cost     = half_rt_cost * turnover
+        net_ret  = gross_ret - cost
 
         gross_rets.append(gross_ret)
         net_rets.append(net_ret)
-        prev_positions = signals
+        turnovers.append(turnover)
+        prev_weights = weights
 
     gross_daily = pd.Series(gross_rets, index=dates, name="gross")
     net_daily   = pd.Series(net_rets,   index=dates, name="net")
 
-    gross_m = compute_portfolio_metrics(gross_daily, "gross")
-    net_m   = compute_portfolio_metrics(net_daily,   "net")
+    gross_m = compute_portfolio_metrics(gross_daily, "gross", TRADING_DAYS_PER_YEAR)
+    net_m   = compute_portfolio_metrics(net_daily,   "net",   TRADING_DAYS_PER_YEAR)
     metrics = {**gross_m, **net_m}
-
-    # Annualised turnover (average daily turnover × 252)
-    avg_daily_turnover = pd.Series([
-        (signal_pivot.loc[dates[i]] != signal_pivot.loc[dates[i-1]]).sum() / len(signal_pivot.columns)
-        for i in range(1, len(dates))
-    ]).mean()
-    metrics["annual_turnover"] = round(avg_daily_turnover * TRADING_DAYS_PER_YEAR, 2)
+    metrics["annual_turnover"] = round(float(np.mean(turnovers)) * TRADING_DAYS_PER_YEAR, 2)
 
     return metrics, gross_daily, net_daily
 
 
 # ────────────────────────────────────────────────────────────
-# 5-Day Horizon Backtest
+# 5-Day Horizon Backtest (Causal day-0 signal, true 5-day compounding)
 # ────────────────────────────────────────────────────────────
 def backtest_5d(
     preds: pd.DataFrame,
     half_rt_cost: float,
 ) -> tuple[dict, pd.Series, pd.Series]:
     """
-    Non-overlapping 5-day rebalancing backtest.
+    Causal non-overlapping 5-day rebalancing backtest.
 
-    On each rebalancing date (every 5 trading days):
-      - Signal = majority vote (mode) of daily y_pred across 5-day window per stock
-      - Held position earns the 5-day fwd_return for each held stock
-      - Transaction cost applied on turnover
+    On each rebalancing date (window[0], every 5 trading days):
+      - Signal = y_pred available ON rebal_date ONLY (no look-ahead mode)
+      - Held position earns the actual 5-day fwd_return_5d for held stocks
+      - Transaction cost applied on exact portfolio weight turnover
+      - Metrics annualized with periods_per_year = 252 / 5 (no r/5 distortion)
     """
     dates = sorted(preds["Date"].unique())
-    # Create non-overlapping 5-day windows
     windows = [dates[i:i+5] for i in range(0, len(dates), 5)]
+    all_tickers = sorted(preds["Ticker"].unique())
+    periods_per_year = TRADING_DAYS_PER_YEAR / 5.0
 
-    gross_rets, net_rets, window_dates = [], [], []
-    prev_positions = {}
+    gross_rets, net_rets, turnovers, window_dates = [], [], [], []
+    prev_weights = pd.Series(0.0, index=all_tickers)
 
     for window in windows:
         if len(window) == 0:
             continue
 
         rebal_date = window[0]
-        window_preds = preds[preds["Date"].isin(window)]
+        day0 = preds[preds["Date"] == rebal_date]
+        # Defensive dedup by Ticker
+        day0 = day0.drop_duplicates(subset="Ticker", keep="first").set_index("Ticker")
 
-        # Per-ticker majority signal in this window
-        ticker_signals = (
-            window_preds.groupby("Ticker")["y_pred"]
-            .agg(lambda x: int(x.mode().iloc[0]))
-        )
-
-        # 5-day forward return: take first available fwd_return_5d per ticker
-        ticker_rets = (
-            window_preds[window_preds["fwd_return_5d"].notna()]
-            .groupby("Ticker")["fwd_return_5d"]
-            .first()
-        )
-
-        n_long = ticker_signals.sum()
+        ticker_signals = day0["y_pred"].reindex(all_tickers).fillna(0.0).astype(float)
+        ticker_rets    = day0["fwd_return_5d"].reindex(all_tickers).fillna(0.0)
+        n_long         = ticker_signals.sum()
 
         if n_long > 0:
-            long_tickers = ticker_signals[ticker_signals == 1].index
-            weights  = 1.0 / n_long
-            gross_ret = ticker_rets.reindex(long_tickers).fillna(0).sum() * weights
-
-            # Turnover cost
-            prev_set   = set(k for k, v in prev_positions.items() if v == 1)
-            curr_set   = set(long_tickers)
-            entered    = len(curr_set - prev_set)
-            exited     = len(prev_set - curr_set)
-            total_pos  = max(len(ticker_signals), 1)
-            turnover   = (entered + exited) / total_pos
-            cost       = half_rt_cost * turnover
-            net_ret    = gross_ret - cost
+            weights   = ticker_signals / n_long
+            gross_ret = float((weights * ticker_rets).sum())
         else:
-            gross_ret = net_ret = 0.0
+            weights   = pd.Series(0.0, index=all_tickers)
+            gross_ret = 0.0
+
+        # Exact one-way weight turnover (charges exits to cash properly)
+        turnover = float((weights - prev_weights).abs().sum())
+        cost     = half_rt_cost * turnover
+        net_ret  = gross_ret - cost
 
         gross_rets.append(gross_ret)
         net_rets.append(net_ret)
+        turnovers.append(turnover)
         window_dates.append(rebal_date)
-        prev_positions = ticker_signals.to_dict()
+        prev_weights = weights
 
-    # Convert 5-day period returns to approximate daily returns for comparability
-    gross_daily = pd.Series(
-        [r / 5 for r in gross_rets], index=window_dates, name="gross"
-    )
-    net_daily = pd.Series(
-        [r / 5 for r in net_rets], index=window_dates, name="net"
-    )
+    gross_period = pd.Series(gross_rets, index=window_dates, name="gross")
+    net_period   = pd.Series(net_rets,   index=window_dates, name="net")
 
-    gross_m = compute_portfolio_metrics(gross_daily, "gross")
-    net_m   = compute_portfolio_metrics(net_daily,   "net")
+    gross_m = compute_portfolio_metrics(gross_period, "gross", periods_per_year)
+    net_m   = compute_portfolio_metrics(net_period,   "net",   periods_per_year)
     metrics = {**gross_m, **net_m}
-    metrics["annual_turnover"] = round(len(windows) * 2 / len(dates) * TRADING_DAYS_PER_YEAR, 2)
+    metrics["annual_turnover"] = round(float(np.mean(turnovers)) * periods_per_year, 2) if turnovers else 0.0
 
-    return metrics, gross_daily, net_daily
+    return metrics, gross_period, net_period
 
 
 # ────────────────────────────────────────────────────────────
