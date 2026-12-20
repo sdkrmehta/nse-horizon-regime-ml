@@ -63,6 +63,8 @@ walk_forward:
 horizons:
   - 1   # 1-day forward return
   - 5   # 5-day forward return
+  - 10  # 10-day forward return (better cost-to-signal ratio)
+  - 20  # 20-day forward return (monthly delivery horizon)
 
 # Random seed for reproducibility
 random_seed: 42
