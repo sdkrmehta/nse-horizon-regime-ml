@@ -106,6 +106,7 @@ class SplitResult:
     train_dates: tuple
     scaler: StandardScaler
     regime_col: str
+    feature_cols_used: list = field(default_factory=list)
     split_metadata: dict = field(default_factory=dict)
 
 
@@ -165,39 +166,31 @@ class WalkForwardSplitter:
         horizon: int,
     ) -> pd.Timestamp:
         """
-        Compute the last training date that is safe to include (no label overlap).
+        Compute the last training date that is safe to include (strictly zero
+        target-price overlap with test_start).
 
-        A training row at date t has its forward-label window [t+1, t+h].
-        This overlaps the test period if t+1 >= test_start, i.e. t >= test_start - 1 day.
-        In calendar terms, the latest safe training date is the date that is
-        exactly `horizon` trading days before test_start.
-
-        We use the actual trading calendar (unique dates in the data) to count
-        exactly h trading days back from test_start.
+        A training row at trading date index i with horizon h uses Close[i + h]
+        to construct its label. For Close[i + h] to be strictly BEFORE test_start
+        (index ts_idx), we need i + h <= ts_idx - 1, i.e., i <= ts_idx - h - 1.
         """
-        # Find index of test_start (or the nearest trading day on/after it)
         ts_idx = np.searchsorted(self.all_dates, test_start, side="left")
+        purge_idx = max(ts_idx - horizon - 1, 0)
+        return pd.Timestamp(self.all_dates[purge_idx])
 
-        # Move back `horizon` trading days
-        purge_idx = ts_idx - horizon
-        purge_idx = max(purge_idx, 0)
-
-        purge_cutoff = self.all_dates[purge_idx]
-        return pd.Timestamp(purge_cutoff)
-
-    def _get_embargo_cutoff(
+    def _get_embargo_train_cutoff(
         self,
-        purge_cutoff: pd.Timestamp,
+        test_start: pd.Timestamp,
+        horizon: int,
         embargo_days: int,
     ) -> pd.Timestamp:
         """
-        Compute the date up to (and including) which rows are in the embargo zone.
-
-        The embargo zone = [purge_cutoff + 1 trading day, purge_cutoff + embargo_days].
-        These rows are dropped from both training and test.
+        Apply an additional embargo buffer of `embargo_days` trading days
+        before the purge cutoff so full test years (test_start..test_end)
+        remain intact while training ends strictly earlier.
         """
-        pc_idx = np.searchsorted(self.all_dates, purge_cutoff, side="right")
-        embargo_idx = min(pc_idx + embargo_days - 1, len(self.all_dates) - 1)
+        ts_idx = np.searchsorted(self.all_dates, test_start, side="left")
+        purge_idx = max(ts_idx - horizon - 1, 0)
+        embargo_idx = max(purge_idx - embargo_days, 0)
         return pd.Timestamp(self.all_dates[embargo_idx])
 
     def generate_splits(self) -> Iterator[tuple[int, SplitResult]]:
@@ -218,36 +211,34 @@ class WalkForwardSplitter:
 
             for horizon in self.horizons:
                 target_col = f"fwd_label_{horizon}d"
-                return_col = f"fwd_return_{horizon}d"
 
                 # ---- 1. Raw training mask ----
                 raw_train_mask = (
                     (df["Date"] >= train_start) &
                     (df["Date"] <= train_end) &
-                    df[target_col].notna()  # drop warm-up NaN rows
+                    df[target_col].notna()
                 )
 
-                # ---- 2. PURGE ----
+                # ---- 2. PURGE (zero target-price overlap with test_start) ----
                 purge_cutoff = self._get_purge_cutoff(test_start, horizon)
-                # Training rows with Date > purge_cutoff are purged
                 purge_mask = raw_train_mask & (df["Date"] > purge_cutoff)
-                purge_count = purge_mask.sum()
+                purge_count = int(purge_mask.sum())
 
-                # Safe training mask after purge
-                train_mask_purged = raw_train_mask & (df["Date"] <= purge_cutoff)
-
-                # ---- 3. EMBARGO ----
-                embargo_cutoff = self._get_embargo_cutoff(purge_cutoff, self.embargo_days)
-                # Embargo zone rows: after purge_cutoff but before test_start
-                # These are already excluded from training (purged) and not in test either.
-                embargo_mask = (
-                    (df["Date"] > purge_cutoff) &
-                    (df["Date"] <= embargo_cutoff) &
-                    (df["Date"] < test_start)
+                # ---- 3. EMBARGO (applied by pulling training cutoff back) ----
+                embargo_cutoff = self._get_embargo_train_cutoff(
+                    test_start, horizon, self.embargo_days
                 )
-                embargo_count = embargo_mask.sum()
+                embargo_mask = (
+                    raw_train_mask &
+                    (df["Date"] > embargo_cutoff) &
+                    (df["Date"] <= purge_cutoff)
+                )
+                embargo_count = int(embargo_mask.sum())
 
-                # ---- 4. Test mask ----
+                # Final safe training mask: purged AND embargoed
+                train_mask_purged = raw_train_mask & (df["Date"] <= embargo_cutoff)
+
+                # ---- 4. Test mask (full test period preserved) ----
                 test_mask = (
                     (df["Date"] >= test_start) &
                     (df["Date"] <= test_end) &
@@ -267,19 +258,19 @@ class WalkForwardSplitter:
                 # ---- 5. Fit scaler on training data ONLY ----
                 X_train_raw = df.loc[train_mask_purged, self.feature_cols]
 
-                # Drop any remaining NaN columns for scaler fitting
-                # (columns with all NaN in training — shouldn't happen but defensive)
                 valid_feat_cols = [
                     c for c in self.feature_cols
                     if X_train_raw[c].notna().sum() > 10
                 ]
                 scaler = StandardScaler()
-                # Replace inf/-inf with NaN first (can arise from zero-division in
-                # volume ratios, RSI, Williams %R), then fill NaN with 0
-                X_fit = X_train_raw[valid_feat_cols].replace([np.inf, -np.inf], np.nan).fillna(0)
+                X_fit = (
+                    X_train_raw[valid_feat_cols]
+                    .replace([np.inf, -np.inf], np.nan)
+                    .fillna(0)
+                )
                 scaler.fit(X_fit)
 
-                # ---- 6. Actual training date range (post-purge) ----
+                # ---- 6. Actual training date range (post-purge + embargo) ----
                 train_dates_actual = (
                     df.loc[train_mask_purged, "Date"].min(),
                     df.loc[train_mask_purged, "Date"].max(),
@@ -295,11 +286,12 @@ class WalkForwardSplitter:
                     "test_start": str(test_start.date()),
                     "test_end": str(test_end.date()),
                     "train_rows_before_purge": int(raw_train_mask.sum()),
-                    "purge_count": int(purge_count),
-                    "embargo_count": int(embargo_count),
+                    "purge_count": purge_count,
+                    "embargo_count": embargo_count,
                     "train_rows_after_purge": int(len(train_idx)),
                     "test_rows": int(len(test_idx)),
                     "feature_cols_used": len(valid_feat_cols),
+                    "embargo_days": int(self.embargo_days),
                 }
 
                 yield horizon, SplitResult(
@@ -309,13 +301,14 @@ class WalkForwardSplitter:
                     test_start=test_start,
                     test_end=test_end,
                     horizon=horizon,
-                    purge_count=int(purge_count),
-                    embargo_count=int(embargo_count),
+                    purge_count=purge_count,
+                    embargo_count=embargo_count,
                     train_idx=train_idx,
                     test_idx=test_idx,
                     train_dates=train_dates_actual,
                     scaler=scaler,
                     regime_col=regime_col,
+                    feature_cols_used=valid_feat_cols,
                     split_metadata=metadata,
                 )
 
@@ -335,9 +328,10 @@ class WalkForwardSplitter:
         h = split.horizon
         target_label_col = f"fwd_label_{h}d"
         target_return_col = f"fwd_return_{h}d"
+        cols = split.feature_cols_used or self.feature_cols
 
-        X_train_raw = df.iloc[split.train_idx][self.feature_cols].replace([np.inf, -np.inf], np.nan).fillna(0).values
-        X_test_raw  = df.iloc[split.test_idx][self.feature_cols].replace([np.inf, -np.inf], np.nan).fillna(0).values
+        X_train_raw = df.iloc[split.train_idx][cols].replace([np.inf, -np.inf], np.nan).fillna(0).values
+        X_test_raw  = df.iloc[split.test_idx][cols].replace([np.inf, -np.inf], np.nan).fillna(0).values
 
         # Scale using training-fitted scaler
         X_train = split.scaler.transform(X_train_raw)
@@ -399,14 +393,22 @@ def audit_split_for_leakage(
     if test_in_train > 0:
         issues.append(f"FAIL: {test_in_train} test rows have Date <= train_end")
 
-    # Check 3: Training max date should be <= purge_cutoff
-    # (computed from split metadata)
+    # Check 3: Strict purge + embargo verification on unique trading calendar
+    all_dates = np.sort(df["Date"].unique())
     train_max = train_dates.max()
-    if train_max >= split.test_start:
-        issues.append(f"FAIL: Training max date {train_max.date()} >= test_start {split.test_start.date()}")
+    test_min = test_dates.min()
+    ts_idx = int(np.searchsorted(all_dates, np.datetime64(split.test_start), side="left"))
+    tr_idx = int(np.searchsorted(all_dates, np.datetime64(train_max), side="left"))
+    gap_days = ts_idx - tr_idx
+    embargo_days = int(split.split_metadata.get("embargo_days", EMBARGO_DAYS))
+    min_required_gap = split.horizon + 1 + embargo_days
+    if gap_days < min_required_gap:
+        issues.append(
+            f"FAIL: Gap between train_max ({train_max.date()}) and test_start "
+            f"({split.test_start.date()}) is {gap_days} trading days; need >= {min_required_gap}"
+        )
 
     # Check 4: Test min date should be >= test_start
-    test_min = test_dates.min()
     if test_min < split.test_start:
         issues.append(f"FAIL: Test min date {test_min.date()} < test_start {split.test_start.date()}")
 
