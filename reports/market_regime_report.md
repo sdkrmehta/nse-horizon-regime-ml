@@ -1,6 +1,6 @@
 # Regime Detection Report
 
-**Generated**: 2026-09-15 15:29:30
+**Generated**: 2026-12-19 21:53:48
 **Method**: 20-day rolling realized volatility with quantile thresholds (33rd/67th percentile)
 **Regime Definition**: Low (≤ Q33), Medium (Q33–Q67), High (> Q67)
 **Leakage Control**: Thresholds computed from training data ONLY per split
