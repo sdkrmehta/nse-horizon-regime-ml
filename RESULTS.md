@@ -991,6 +991,19 @@ Merges 16 base models across Notebooks 04 + 05 + 06 (`OOS_ShrunkIC_Stack` & `OOS
 - **Broad 16-model ensembles & causal OOS stacking did NOT beat top selective models:** Because Notebook 06's neural models correlate more tightly with trees (`0.42–0.65` on `1d`) than NB04's `LSTM` (`0.22–0.29`), equal-weight blending and expanding-OOS stacking diluted peak `XGB_Rank_CS` / `RF_Raw` signal (`1d Mega_AllCore = 0.0298`, `OOS_PosRidge_Stack = 0.0288`).
 - **Binding constraint identified:** Across linear, bagging, GBDT, CatBoost, RNN, ResMLP, TCN, and Cross-Stock Transformer, excess alpha Newey-West t-stats plateau at **`+1.65`–`+1.70`** (below `t = 2.0`). Further architectural complexity on the same `15`-stock OHLCV+`^NSEI` panel has diminishing returns — **universe expansion (Nifty 100/200) and orthogonal non-OHLCV data (`^INDIAVIX`, delivery %, sectors, lagged global/FX cues, FII/DII)** is now conclusively the highest-leverage next step.
 
+### F. Generated v2 Publication Figures (`src/generate_v2_figures.py` → `results/figures/`)
+
+*(Track B pre-fix `fig1`–`fig8` remain intact so `build_html_report.py` is unaffected.)*
+
+| Figure | Description |
+| :--- | :--- |
+| `v2_fig1_cs_ic_comparison.png` | 2×2 panel: pooled `CS-IC` across `1d/5d/10d/20d` for all model families (color-coded, splits positive annotated) |
+| `v2_fig2_nn_loss_ablation.png` | Neural architecture comparison (`LSTM`, `GRU`, `TCN`, `CS_Transformer`, `ResMLP`) + controlled A/B delta (Ranking loss − Huber loss on identical `13,633`-param backbone) |
+| `v2_fig3_cross_family_corr.png` | 1×2 heatmap: Tabular vs Neural Spearman prediction rank correlation (`1d` and `10d`) |
+| `v2_fig4_acc_cs_vs_raw.png` | Target base-rate skew (`raw_UP` vs `cs_beat_mean`) and `20d` `acc_raw` vs `acc_cs` side-by-side |
+| `v2_fig5_equity_curves_v2.png` | Exact daily MTM post-cost equity curves & underwater drawdowns (`2020–2025 H1`, `2025 H1` holdout shaded) |
+| `v2_fig6_strategy_risk_return.png` | Net CAGR vs Max Drawdown frontier across all NB 04+05+06 models & turnover drag reversal bar chart |
+
 ---
 
 ## Key Insights
