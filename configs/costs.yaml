@@ -22,8 +22,8 @@ costs:
   stt_buy_pct: 0.001               # 0.10% on buy-side turnover
   stt_sell_pct: 0.001              # 0.10% on sell-side turnover
 
-  # Exchange transaction charges (NSE, both legs; incl. historical/conservative rate)
-  exchange_charge_pct: 0.0000322   # 0.00322% per leg
+  # Exchange transaction charges (NSE, Oct 2024 true-to-label rate, both legs)
+  exchange_charge_pct: 0.0000297   # 0.00297% per leg (revised down from 0.00322%)
 
   # NSE Investor Protection Fund Trust (IPFT) charge (both legs)
   ipft_charge_pct: 0.000001        # 0.0001% per leg
@@ -41,14 +41,14 @@ costs:
 # Round-Trip Cost Summary (Equity Delivery)
 # ─────────────────────────────────────────────
 # Buy leg (zero brokerage):
-#   STT(10.00) + Stamp(1.50) + Exchange(0.322) + SEBI(0.01) + IPFT(0.01) + GST(0.062) = 11.90 bps
+#   STT(10.00) + Stamp(1.50) + Exchange(0.297) + SEBI(0.01) + IPFT(0.01) + GST(0.057) = 11.874 bps
 # Sell leg (zero brokerage):
-#   STT(10.00) + Exchange(0.322) + SEBI(0.01) + IPFT(0.01) + GST(0.062) = 10.40 bps
-# Statutory round-trip total (zero brokerage, ex-DP & ex-slippage): ~22.3 bps -> 23 bps conservative
-# With 5 bps slippage: ~27.3 bps -> 28 bps conservative base case
+#   STT(10.00) + Exchange(0.297) + SEBI(0.01) + IPFT(0.01) + GST(0.057) = 10.374 bps
+# Statutory round-trip total (zero brokerage, ex-DP & ex-slippage): ~22.25 bps -> 23 bps conservative
+# With 5 bps slippage: ~27.25 bps -> 28 bps conservative base case
 #
-# Note: Flat DP charge (~INR 15.34 incl. GST per scrip sold per day) is omitted
-#       here (negligible at institutional order sizes, material for tiny retail orders).
+# Note: Flat DP charge (Zerodha CDSL: INR 13.50 + 18% GST = INR 15.93 per scrip sold per day)
+#       is omitted here (negligible at institutional order sizes, material for tiny retail orders).
 statutory_rt_cost_bps: 23        # Zero-brokerage NSE delivery statutory RT (~22.3 bps rounded up)
 round_trip_cost_bps: 23          # Statutory base RT (ex-slippage)
 round_trip_cost_pct: 0.0023      # Derived from above

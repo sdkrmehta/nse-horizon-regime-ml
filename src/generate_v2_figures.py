@@ -136,18 +136,16 @@ def topk_tie_fair(score_piv: pd.DataFrame, k: int = 5) -> pd.DataFrame:
 
 def fig1_cs_ic_comparison():
     ic_df = pd.read_csv(TABLES_DIR / "v2_ic_stats_hac_fdr.csv")
-    keep = [
-        "Reversal2d", "Mom20d", "Ridge_CS", "ElasticNet_CS",
-        "RF_Raw", "ExtraTrees_CS", "XGB_Rank_CS", "XGB_Huber_CS", "XGB_Cls_Base36",
-        "XGB_Cls_Raw", "LGBM_Cls_CS", "CatBoost_Rank_CS", "CatBoost_Cls_CS",
-        "GRU_Huber_CS", "LSTM_Huber_CS", "ANN_ResMLP_CS", "ANN_RankMLP_CS", "TCN_CS", "CS_Transformer",
-    ]
-    sub = ic_df[ic_df["model"].isin(keep)].copy()
-    fig, axes = plt.subplots(2, 2, figsize=(16.0, 12.2))
+    # Plot ALL 24 base models across all 4 horizons (zero omitted BH-FDR survivors!)
+    sub = ic_df.copy()
+    fig, axes = plt.subplots(2, 2, figsize=(16.5, 13.8))
+    n_fdr_tot = int(sub["pass_bh_05"].sum())
+    fdr_by_h = sub[sub["pass_bh_05"]].groupby("horizon").size().to_dict()
+    fdr_str = ", ".join(f"{k}d:{v}" for k, v in sorted(fdr_by_h.items()))
     fig.suptitle(
-        "Cross-Sectional Spearman Rank IC With Newey–West HAC 95% CIs (2020–2025 H1)\n"
-        "* denotes BH-FDR q < 0.05 across all 96 base model × horizon tests (only 1d survives FDR)",
-        fontsize=13.2, fontweight="bold", y=0.995,
+        "Cross-Sectional Spearman Rank IC With Newey–West HAC 95% CIs (All 24 Base Models, 2020–2025 H1)\n"
+        f"* denotes BH-FDR q < 0.05 across all 96 base model × horizon tests ({n_fdr_tot}/96 pass — {fdr_str})",
+        fontsize=13.0, fontweight="bold", y=0.995,
     )
 
     for ax, h in zip(axes.flat, [1, 5, 10, 20]):
@@ -357,14 +355,20 @@ def fig4_acc_cs_vs_raw():
 
 def fig5_equity_curves_v2():
     feat = pd.read_csv(DATA_PATH, parse_dates=["Date"])
+    raw_ohlcv = pd.read_csv(ROOT / "data/processed/all_stocks_ohlcv.csv", parse_dates=["Date"])
     stocks = feat[feat["Ticker"] != "^NSEI"].copy()
     bench = feat[feat["Ticker"] == "^NSEI"].sort_values("Date").copy()
     r1_all = stocks.pivot_table(index="Date", columns="Ticker", values="fwd_return_1d", aggfunc="first")
+    stk_pr = raw_ohlcv[raw_ohlcv["Ticker"] != "^NSEI"].sort_values(["Ticker", "Date"]).copy()
+    stk_pr["fwd_close_ret_1d"] = stk_pr.groupby("Ticker")["Close"].shift(-1) / stk_pr["Close"] - 1.0
+    r1_pr = stk_pr.pivot_table(index="Date", columns="Ticker", values="fwd_close_ret_1d", aggfunc="first")
     b_r1 = bench.set_index("Date")["fwd_return_1d"].fillna(0.0)
     mkt_vol_all = stocks.groupby("Date")["mkt_vol_20d"].first()
 
     p4 = pd.read_csv(NB04_PREDS, parse_dates=["Date"])
-    p5 = pd.read_csv(NB05_PREDS, parse_dates=["Date"])
+    p5_local = ROOT / "artifacts/upgraded_models/predictions_all_splits.csv"
+    p5_path = p5_local if p5_local.is_file() else NB05_PREDS
+    p5 = pd.read_csv(p5_path, parse_dates=["Date"])
 
     def get_piv(dfp, h, m):
         return dfp[(dfp["horizon"] == h) & (dfp["model"] == m)].pivot_table(index="Date", columns="Ticker", values="signal_score").sort_index()
@@ -404,20 +408,30 @@ def fig5_equity_curves_v2():
     ns_cagr = ((1.0 + ns_r).prod() ** (TRADING_DAYS / len(ns_r)) - 1.0) * 100.0
     ns_sh6 = float((ns_r.mean() * TRADING_DAYS - RF_ANNUAL) / (ns_r.std() * np.sqrt(TRADING_DAYS)))
 
+    # EW-15 Price Return (Close, ex-dividends — apples-to-apples vs ^NSEI PR)
+    ew_pr_r = r1_pr.reindex(idx).mean(axis=1).fillna(0.0)
+    ew_pr_eq = 100.0 * (1.0 + ew_pr_r).cumprod()
+    ew_pr_dd = (ew_pr_eq / ew_pr_eq.cummax() - 1.0) * 100.0
+    ew_pr_cagr = ((1.0 + ew_pr_r).prod() ** (TRADING_DAYS / len(ew_pr_r)) - 1.0) * 100.0
+    ew_pr_sh6 = float((ew_pr_r.mean() * TRADING_DAYS - RF_ANNUAL) / (ew_pr_r.std() * np.sqrt(TRADING_DAYS)))
+
+    # Dynamic one-way turnover for 1d Ensemble_CS EW_Pos
+    en1_turn_1w = 0.5 * float(w_en1.diff().abs().sum(axis=1).iloc[1:].mean() * TRADING_DAYS)
+
     specs = [
         ("10d LSTM · Top5_Tr20_VolTg (6% cash)", w_ls10_vt, PRIMARY_RT_BPS, CASH_DAILY_6PCT, "#2ca02c", "-", 2.0),
         ("10d RF_Raw · Top5_Tr20", w_rf10, PRIMARY_RT_BPS, 0.0, "#1f77b4", "-", 1.9),
         ("5d SuperEns_Core3 · Top5_Tr20", w_c3, PRIMARY_RT_BPS, 0.0, "#ff7f0e", "-", 1.7),
-        ("EW-15 Survivors B&H (0 bps)", w_ew, 0.0, 0.0, "#333333", "--", 1.7),
-        ("EW-15 + VolTg (0 bps, 6% cash)", w_ew_vt, 0.0, CASH_DAILY_6PCT, "#7f8c8d", "-.", 1.5),
-        ("1d Ensemble_CS · Daily EW_Pos (173×/yr)", w_en1, PRIMARY_RT_BPS, 0.0, "#d62728", ":", 1.8),
+        ("EW-15 TR (Adj Close, 0 bps)", w_ew, 0.0, 0.0, "#333333", "--", 1.7),
+        ("EW-15 + VolTg (TR, 0 bps, 6% cash)", w_ew_vt, 0.0, CASH_DAILY_6PCT, "#7f8c8d", "-.", 1.5),
+        (f"1d Ensemble_CS · Daily EW_Pos ({en1_turn_1w:.0f}×/yr 1-way)", w_en1, PRIMARY_RT_BPS, 0.0, "#d62728", ":", 1.8),
     ]
 
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14.0, 8.9), sharex=True, gridspec_kw={"height_ratios": [2.25, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14.2, 9.1), sharex=True, gridspec_kw={"height_ratios": [2.25, 1.0]})
     fig.suptitle(
         "Post-Cost Daily MTM Equity Curves & Drawdowns (Corrected NSE Delivery RT = 28 bps, rf = 6%)\n"
-        "Aligned to common 2020-01-01 to 2025-06-13 window; ^NSEI Nifty 50 shown to expose EW-15 survivorship gap",
-        fontsize=12.3, fontweight="bold",
+        "Aligned to 2020-01-01 to 2025-06-13; EW-15 PR (Close) separates dividends from price gap vs ^NSEI PR",
+        fontsize=12.2, fontweight="bold",
     )
     holdout_start = pd.Timestamp("2025-01-01")
     for ax in (ax1, ax2):
@@ -429,7 +443,11 @@ def fig5_equity_curves_v2():
         ax1.plot(eq.index, eq.values, label=f"{lbl}  [{cag:.1f}% | Sh6 {sh6:.2f}]", color=col, ls=ls, lw=lw)
         ax2.plot(dd.index, dd.values, color=col, ls=ls, lw=lw * 0.9, alpha=0.9)
 
-    ax1.plot(ns_eq.index, ns_eq.values, label=f"^NSEI Nifty 50 Index (0 bps)  [{ns_cagr:.1f}% | Sh6 {ns_sh6:.2f}]",
+    ax1.plot(ew_pr_eq.index, ew_pr_eq.values, label=f"EW-15 PR (Close, ex-div, 0 bps)  [{ew_pr_cagr:.1f}% | Sh6 {ew_pr_sh6:.2f}]",
+             color="#555555", ls="-.", lw=1.5)
+    ax2.plot(ew_pr_dd.index, ew_pr_dd.values, color="#555555", ls="-.", lw=1.3, alpha=0.9)
+
+    ax1.plot(ns_eq.index, ns_eq.values, label=f"^NSEI Nifty 50 PR (ex-div, 0 bps)  [{ns_cagr:.1f}% | Sh6 {ns_sh6:.2f}]",
              color="#111111", ls=":", lw=1.9)
     ax2.plot(ns_dd.index, ns_dd.values, color="#111111", ls=":", lw=1.6, alpha=0.9)
 
@@ -455,19 +473,20 @@ def fig6_strategy_risk_return():
     n5s = pd.read_csv(NB05_STRAT)
     sa = pd.read_csv(TABLES_DIR / "v2_strategy_audit.csv")
 
-    ew_row = sa[sa["strategy"] == "BENCH_EW15_Survivors"].iloc[0]
-    ns_row = sa[sa["strategy"] == "BENCH_NSEI_Nifty50"].iloc[0]
+    ew_row = sa[sa["strategy"] == "BENCH_EW15_AdjClose_TR"].iloc[0]
+    ew_pr_row = sa[sa["strategy"] == "BENCH_EW15_Close_PR"].iloc[0]
+    ns_row = sa[sa["strategy"] == "BENCH_NSEI_Nifty50_PR"].iloc[0]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.8, 6.0))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.0, 6.2))
     fig.suptitle(
-        "Risk–Return Frontier & Controlled Turnover Drag Reversal (Corrected 28 bps NSE Delivery RT)",
-        fontsize=12.8, fontweight="bold",
+        "Risk–Return Frontier & Controlled Turnover Drag Reversal (Tie-Fair, 28 bps RT, One-Way Turnover)",
+        fontsize=12.6, fontweight="bold",
     )
 
     rules_style = [
         ("Top5_Tranche_20d", PRIMARY_RT_BPS, 0.0, "#1f77b4", "o", "Top5_Tr20 (0% cash)"),
         ("Top5_Tr20_VolTg", PRIMARY_RT_BPS, 6.0, "#2ca02c", "^", "Top5_Tr20 + VolTg (6% cash)"),
-        ("CoreTilt_Tr20", PRIMARY_RT_BPS, 0.0, "#ff7f0e", "s", "CoreTilt_Tr20 (~5.3×/yr)"),
+        ("CoreTilt_Tr20", PRIMARY_RT_BPS, 0.0, "#ff7f0e", "s", "CoreTilt_Tr20 (~2.7×/yr 1-way)"),
     ]
     pts_x, pts_y = [], []
     for rule, rt, cd, col, mk, lbl in rules_style:
@@ -478,9 +497,11 @@ def fig6_strategy_risk_return():
         pts_y.extend(sub["cagr_pct"].tolist())
 
     ax1.scatter([-ew_row["max_dd_pct"]], [ew_row["cagr_pct"]], c="#111111", marker="*", s=240, zorder=6,
-                label=f"EW-15 Survivors ({ew_row['cagr_pct']:.1f}%, Sh6 {ew_row['sharpe_rf6']:.2f})")
-    ax1.scatter([-ns_row["max_dd_pct"]], [ns_row["cagr_pct"]], c="#d62728", marker="D", s=110, zorder=6,
-                label=f"^NSEI Nifty 50 ({ns_row['cagr_pct']:.1f}%, Sh6 {ns_row['sharpe_rf6']:.2f})")
+                label=f"EW-15 TR ({ew_row['cagr_pct']:.1f}%, Sh6 {ew_row['sharpe_rf6']:.2f})")
+    ax1.scatter([-ew_pr_row["max_dd_pct"]], [ew_pr_row["cagr_pct"]], c="#555555", marker="P", s=110, zorder=6,
+                label=f"EW-15 PR ({ew_pr_row['cagr_pct']:.1f}%, ex-div)")
+    ax1.scatter([-ns_row["max_dd_pct"]], [ns_row["cagr_pct"]], c="#d62728", marker="D", s=100, zorder=6,
+                label=f"^NSEI PR ({ns_row['cagr_pct']:.1f}%, Sh6 {ns_row['sharpe_rf6']:.2f})")
 
     # Annotate top 2 dynamically with clean non-overlapping offsets and subtle white boxes
     top_t20 = mg[(mg["rule"] == "Top5_Tranche_20d") & (mg["rt_bps"] == PRIMARY_RT_BPS) & (mg["cash_pct"] == 0.0)].sort_values("cagr_pct", ascending=False).head(2)
@@ -516,7 +537,7 @@ def fig6_strategy_risk_return():
     for bars in (b1, b2):
         for b in bars:
             v = b.get_height()
-            if 13.5 <= v <= 15.6:
+            if 13.5 <= v <= 15.6 or 17.0 <= v <= 18.6:
                 ax2.text(b.get_x() + b.get_width() / 2, v - 1.35, f"{v:.1f}%",
                          ha="center", va="top", fontsize=7.6, fontweight="bold", color="white")
             else:
@@ -559,13 +580,13 @@ def fig7_regime_analysis():
     ax1.set_title("A. 1d IC by Market-Vol Regime (Low Vol Point Est. Highest; Q p<0.05: 2/60)")
     ax1.legend(fontsize=8.3, frameon=True, loc="upper right")
 
-    # Panel B: stacked bar of regime % per split (exposes year confounding!)
+    # Panel B: stacked bar of DATE-LEVEL mkt_regime % per split (matches Panel A!)
     sx = np.arange(len(conf_df))
     s_lbl = [s.replace("split_", "S").replace("_final", "") for s in conf_df["split"]]
     yrs = ["2020", "2021", "2022", "2023", "2024", "2025 H1"]
-    low = conf_df["low_pct"].values
-    med = conf_df["med_pct"].values
-    high = conf_df["high_pct"].values
+    low = conf_df["mkt_low_pct"].values
+    med = conf_df["mkt_med_pct"].values
+    high = conf_df["mkt_high_pct"].values
     ax2.bar(sx, low, color="#2ca02c", edgecolor="white", lw=0.5, label="Low Vol")
     ax2.bar(sx, med, bottom=low, color="#ff7f0e", edgecolor="white", lw=0.5, label="Medium Vol")
     ax2.bar(sx, high, bottom=low + med, color="#d62728", edgecolor="white", lw=0.5, label="High Vol")
@@ -576,8 +597,8 @@ def fig7_regime_analysis():
     ax2.set_xticks(sx)
     ax2.set_xticklabels([f"{a}\n({y})" for a, y in zip(s_lbl, yrs)], fontsize=8.4)
     ax2.set_ylim(0, 100)
-    ax2.set_ylabel("Share of Test Stock-Days (%)")
-    ax2.set_title("B. Regime Distribution by Year (Severe Confounding)")
+    ax2.set_ylabel("Share of Trading Days (%)")
+    ax2.set_title("B. Market-Vol Regime by Year (Matches Panel A)")
     ax2.legend(fontsize=8.0, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=True)
 
     fig.tight_layout(rect=[0, 0.04, 1, 0.93])
@@ -593,36 +614,49 @@ def fig8_rq4_leakage_ablation():
         logger.warning("Missing %s — skipping v2_fig8", p)
         return
     df = pd.read_csv(p)
-    protos = ["Random_5Fold_CV", "Unpurged_WF", "Purged_Embargo_WF"]
-    plbls = ["Random 5-Fold CV\n(Leaked)", "Unpurged WF\n(No purge/embargo)", "Purged+Embargo WF\n(Clean)"]
-    pcols = ["#d62728", "#ff7f0e", "#2ca02c"]
+    protos = ["Random_5Fold_CV", "Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler", "Purged_Embargo_WF"]
+    plbls = ["Random 5-Fold CV\n(Shuffled + Scaler Leak)", "Unpurged WF\n(No Purge + Scaler Leak)", "Unpurged WF\n(Train-Only Scaler)", "Purged+Embargo WF\n(Clean)"]
+    pcols = ["#d62728", "#ff7f0e", "#1f77b4", "#2ca02c"]
     horizons = [1, 5, 10, 20]
     x = np.arange(len(horizons))
-    bw = 0.25
+    bw = 0.20
 
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 5.2), sharey=True)
-    fig.suptitle("RQ4 Direct Leakage Ablation: ROC-AUC Under Leaked vs Clean Validation (75 Features)",
-                 fontsize=13.0, fontweight="bold")
-    for ax, mdl in zip(axes, ["LogReg_Raw", "RF_Raw", "XGB_Cls_Raw"]):
-        dm = df[df["model"] == mdl]
-        for idx_p, (pr, pl, pc) in enumerate(zip(protos, plbls, pcols)):
-            vals = [float(dm[(dm["horizon"] == h) & (dm["protocol"] == pr)]["auc_raw"].iloc[0]) for h in horizons]
-            bars = ax.bar(x + (idx_p - 1) * bw, vals, width=bw, label=pl, color=pc, edgecolor="#333333", lw=0.45)
-            for b, v in zip(bars, vals):
-                ax.text(b.get_x() + b.get_width() / 2, v + 0.004, f"{v:.3f}", ha="center", va="bottom",
-                        fontsize=6.5, rotation=90)
-        ax.axhline(0.5, color="#111111", ls="--", lw=0.9)
-        ax.set_xticks(x)
-        ax.set_xticklabels([f"{h}d" for h in horizons])
-        ax.set_title(mdl)
-        ax.set_xlabel("Forecast Horizon")
-    axes[0].set_ylabel("Mean ROC-AUC (Raw Direction)")
-    hi = float(df["auc_raw"].max()) + 0.06
-    lo = min(0.45, float(df["auc_raw"].min()) - 0.02)
-    axes[0].set_ylim(lo, hi)
-    axes[1].legend(fontsize=8.2, loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=3, frameon=True)
+    fig, axes = plt.subplots(2, 3, figsize=(16.0, 9.0), sharey="row")
+    fig.suptitle(
+        "RQ4 Decoupled Leakage Ablation: Mean ± 1 SD Across Folds/Splits (75 Features, Fixed Trees)\n"
+        "Top row: ROC-AUC (raw direction)  |  Bottom row: Daily Cross-Sectional Spearman IC",
+        fontsize=12.6, fontweight="bold",
+    )
+    for row_i, (metric, std_col, ylbl, hline) in enumerate([
+        ("auc_raw", "auc_std", "Mean ROC-AUC (±1 SD)", 0.5),
+        ("cs_ic", "cs_ic_std", "Mean CS-IC (±1 SD)", 0.0),
+    ]):
+        for col_i, mdl in enumerate(["LogReg_Raw", "RF_Raw", "XGB_Cls_Raw"]):
+            ax = axes[row_i, col_i]
+            dm = df[df["model"] == mdl]
+            for idx_p, (pr, pl, pc) in enumerate(zip(protos, plbls, pcols)):
+                vals = [float(dm[(dm["horizon"] == h) & (dm["protocol"] == pr)][metric].iloc[0]) for h in horizons]
+                errs = [float(dm[(dm["horizon"] == h) & (dm["protocol"] == pr)][std_col].iloc[0]) for h in horizons]
+                ax.bar(x + (idx_p - 1.5) * bw, vals, width=bw, yerr=errs, capsize=2.0,
+                       label=pl if row_i == 0 else None, color=pc, edgecolor="#333333", lw=0.4,
+                       error_kw=dict(ecolor="#333333", lw=0.7))
+            ax.axhline(hline, color="#111111", ls="--", lw=0.9)
+            ax.set_xticks(x)
+            ax.set_xticklabels([f"{h}d" for h in horizons])
+            if row_i == 0:
+                ax.set_title(mdl)
+            if row_i == 1:
+                ax.set_xlabel("Forecast Horizon")
+            if col_i == 0:
+                ax.set_ylabel(ylbl)
+    axes[0, 0].set_ylim(min(0.44, float((df["auc_raw"] - df["auc_std"]).min()) - 0.02),
+                        float((df["auc_raw"] + df["auc_std"]).max()) + 0.04)
+    axes[1, 0].set_ylim(float((df["cs_ic"] - df["cs_ic_std"]).min()) - 0.02,
+                        float((df["cs_ic"] + df["cs_ic_std"]).max()) + 0.03)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=4, fontsize=8.4, frameon=True, bbox_to_anchor=(0.5, 0.005))
 
-    fig.tight_layout(rect=[0, 0.06, 1, 0.92])
+    fig.tight_layout(rect=[0, 0.055, 1, 0.93])
     out = OUT_DIR / "v2_fig8_rq4_leakage_ablation.png"
     fig.savefig(out)
     plt.close(fig)

@@ -15,7 +15,8 @@ Evaluates:
        - OOS_ShrunkIC_Stack : max(past CS-IC, 0) weights shrunk 50/50 toward equal weights
        - OOS_PosRidge_Stack : non-negative Ridge on past CS-ranked scores -> CS-ranked returns,
                               normalized and shrunk 50/50 toward equal weights
-  4. Exact daily MTM returns, exact one-way weight turnover, and Newey-West HAC t-stats
+  4. Exact daily MTM returns, standard one-way turnover (0.5 * sum|w_t - w_{t-1}|),
+     permutation-invariant tie-fair top-k selection, and Newey-West HAC t-stats
      for excess alpha vs Equal-Weight Buy-and-Hold.
 
 Usage:
@@ -124,16 +125,39 @@ def compute_portfolio_metrics(
     d_std = float(diff.std())
     ir = float(diff.mean() / d_std * np.sqrt(TRADING_DAYS)) if d_std > 0 else 0.0
     nw_t = newey_west_t_stat(diff.values)
+    two_way_ann = float(turnover.mean()) * TRADING_DAYS
     return {
         "cagr_pct": round(cagr * 100, 2),
         "sharpe": round(sharpe, 2),
         "sharpe_rf6": round(sharpe_rf6, 2),
         "max_dd_pct": round(mdd * 100, 2),
-        "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
+        "turn_x_yr": round(0.5 * two_way_ann, 1),
+        "two_way_turn_x_yr": round(two_way_ann, 1),
         "ann_alpha_pct": round(ann_alpha * 100, 2),
         "ir": round(ir, 2),
         "alpha_nw_t": round(nw_t, 2),
     }
+
+
+def topk_weights_tie_fair(score_piv: pd.DataFrame, k: int = 5, ascending: bool = False) -> pd.DataFrame:
+    """Permutation-invariant top-k (or bottom-k if ascending=True) selection."""
+    vals = -score_piv.values if ascending else score_piv.values
+    out = np.zeros_like(vals, dtype=float)
+    for i in range(vals.shape[0]):
+        row = vals[i]
+        valid = np.isfinite(row)
+        if valid.sum() == 0:
+            continue
+        r = np.where(valid, row, -np.inf)
+        thresh = np.sort(r)[::-1][min(k - 1, len(row) - 1)]
+        above = (r > thresh) & valid
+        tied = (r == thresh) & valid
+        rem = k - int(above.sum())
+        if above.any():
+            out[i, above] = 1.0 / k
+        if tied.any() and rem > 0:
+            out[i, tied] = (rem / int(tied.sum())) / k
+    return pd.DataFrame(out, index=score_piv.index, columns=score_piv.columns)
 
 
 def simulate_weights(weights: pd.DataFrame, r1: pd.DataFrame, rt_bps: float, cash_daily: float = 0.0):
@@ -183,7 +207,8 @@ def fit_oos_weights(
 
 def main():
     p04 = find_preds_csv(NB04_DIR)
-    p05 = find_preds_csv(NB05_DIR)
+    p05_local = PROJECT_ROOT / "artifacts" / "upgraded_models" / "predictions_all_splits.csv"
+    p05 = p05_local if p05_local.is_file() else find_preds_csv(NB05_DIR)
     p06 = find_preds_csv(NB06_DIR)
 
     logger.info("=" * 76)
@@ -204,7 +229,7 @@ def main():
         return
 
     need_04 = ["LSTM_Huber_CS", "GRU_Huber_CS"]
-    need_05 = ["Ridge_CS", "RF_Raw", "XGB_Rank_CS", "XGB_Huber_CS", "LGBM_Cls_CS"]
+    need_05 = ["Ridge_CS", "RF_Raw", "XGB_Rank_CS", "XGB_Huber_CS", "XGB_Cls_Base36", "LGBM_Cls_CS"]
     need_06 = [
         "ElasticNet_CS", "ExtraTrees_CS",
         "CatBoost_Huber_CS", "CatBoost_Cls_CS", "CatBoost_Rank_CS",
@@ -253,7 +278,7 @@ def main():
     horizons = sorted(combined["horizon"].unique())
     splits = sorted(combined["split"].unique())
     eval_models = (
-        keep_present(["RF_Raw", "XGB_Rank_CS", "CatBoost_Rank_CS", "GRU_Huber_CS", "LSTM_Huber_CS",
+        keep_present(["RF_Raw", "XGB_Rank_CS", "XGB_Cls_Base36", "CatBoost_Rank_CS", "GRU_Huber_CS", "LSTM_Huber_CS",
                       "ANN_ResMLP_CS", "ANN_RankMLP_CS", "TCN_CS", "CS_Transformer"])
         + list(fixed_ensembles.keys())
         + ["OOS_ShrunkIC_Stack", "OOS_PosRidge_Stack"]
@@ -362,8 +387,8 @@ def main():
                 q75_s.loc[q75_s.index.isin(dt_sp)] = vol_q75_map[sp]
             q75_s = q75_s.ffill().bfill()
 
-            sel5 = spiv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
-            w_top5_tr20 = sel5.div(sel5.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
+            w_sel5 = topk_weights_tie_fair(spiv, k=5)
+            w_top5_tr20 = w_sel5.rolling(20, min_periods=1).mean()
             mv = mkt_vol_all.reindex(w_top5_tr20.index).ffill()
             scale_s = pd.Series(np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0), index=w_top5_tr20.index)
             w_top5_vt = w_top5_tr20.mul(scale_s, axis=0)
@@ -373,8 +398,8 @@ def main():
             raw_ct = 0.3 + 1.4 * rk_p
             w_ct = raw_ct.div(raw_ct.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
 
-            lo5 = spiv.rank(axis=1, ascending=True, method="first").le(5).astype(float)
-            w_ls = (0.5 * sel5.div(sel5.sum(axis=1), axis=0) - 0.5 * lo5.div(lo5.sum(axis=1), axis=0)).rolling(20, min_periods=1).mean()
+            w_lo5 = topk_weights_tie_fair(spiv, k=5, ascending=True)
+            w_ls = (0.5 * w_sel5 - 0.5 * w_lo5).rolling(20, min_periods=1).mean()
 
             for rule, w, cases in [
                 ("Top5_Tranche_20d", w_top5_tr20, [(23.0, 0.0), (28.0, 0.0), (35.0, 0.0)]),

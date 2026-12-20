@@ -4,8 +4,9 @@ Project: Horizon- and Regime-Specific ML for Stock Return Prediction (NSE)
 
 Evaluates ALL models in artifacts/upgraded_models/predictions_all_splits.csv
 under fixed, pre-specified, causal execution rules using EXACT daily
-mark-to-market returns (fwd_return_1d) and EXACT one-way portfolio weight
-turnover: sum(|w_t - w_{t-1}|).
+mark-to-market returns (fwd_return_1d), permutation-invariant tie-fair top-k
+selection, and standard ONE-WAY portfolio turnover: 0.5 * sum(|w_t - w_{t-1}|).
+(Cost is charged as two_way_turn * rt_bps / 2 == one_way_turn * rt_bps.)
 
 Rules compared:
   1. EW_Pos          — long-only equal-weight where signal_score > 0 (daily rebal)
@@ -99,18 +100,45 @@ def compute_metrics(
     t_stat = float(diff.mean() / (d_std / np.sqrt(len(diff)))) if d_std > 0 else 0.0
     nw_t = newey_west_t_stat(diff.values)
 
+    two_way_ann = float(turnover.mean()) * TRADING_DAYS
     return {
         "cagr_pct": round(cagr * 100, 2),
         "sharpe": round(sharpe, 2),
         "sharpe_rf6": round(sharpe_rf6, 2),
         "max_dd_pct": round(mdd * 100, 2),
         "calmar": round(calmar, 2) if np.isfinite(calmar) else np.nan,
-        "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
+        "turn_x_yr": round(0.5 * two_way_ann, 1),
+        "two_way_turn_x_yr": round(two_way_ann, 1),
         "ann_alpha_pct": round(ann_alpha * 100, 2),
         "ir": round(ir, 2),
         "alpha_t": round(t_stat, 2),
         "alpha_nw_t": round(nw_t, 2),
     }
+
+
+def topk_weights_tie_fair(score_piv: pd.DataFrame, k: int = 5, ascending: bool = False) -> pd.DataFrame:
+    """Permutation-invariant top-k (or bottom-k if ascending=True) selection.
+    Tied stocks straddling rank k share the remaining slot weight equally."""
+    vals = -score_piv.values if ascending else score_piv.values
+    n_rows, n_cols = vals.shape
+    out = np.zeros((n_rows, n_cols), dtype=float)
+    for i in range(n_rows):
+        row = vals[i]
+        valid = np.isfinite(row)
+        if valid.sum() == 0:
+            continue
+        r = np.where(valid, row, -np.inf)
+        thresh = np.sort(r)[::-1][min(k - 1, n_cols - 1)]
+        strictly_above = (r > thresh) & valid
+        tied_at = (r == thresh) & valid
+        n_above = int(strictly_above.sum())
+        n_tied = int(tied_at.sum())
+        rem = k - n_above
+        if n_above > 0:
+            out[i, strictly_above] = 1.0 / k
+        if n_tied > 0 and rem > 0:
+            out[i, tied_at] = (rem / n_tied) / k
+    return pd.DataFrame(out, index=score_piv.index, columns=score_piv.columns)
 
 
 def simulate_weights(
@@ -142,8 +170,7 @@ def build_rule_weights(
 
     if rule.startswith("Top5_Tranche_"):
         n_tr = int(rule.split("_")[-1].replace("d", ""))
-        sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
-        w_d = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
+        w_d = topk_weights_tie_fair(score_piv, k=5)
         return w_d.rolling(n_tr, min_periods=1).mean()
 
     if rule == "CoreTilt_Tr20":
@@ -154,8 +181,7 @@ def build_rule_weights(
         return w_d.rolling(20, min_periods=1).mean()
 
     if rule == "Top5_Tr20_VolTg":
-        sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
-        w_d = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
+        w_d = topk_weights_tie_fair(score_piv, k=5)
         w_tr = w_d.rolling(20, min_periods=1).mean()
         mv = mkt_vol.reindex(w_tr.index).ffill()
         # Scale down proportionally above training 75th-percentile volatility (floor 0.4)
@@ -163,9 +189,9 @@ def build_rule_weights(
         return w_tr.mul(pd.Series(scale, index=w_tr.index), axis=0)
 
     if rule == "LS_Top5Bot5_Tr20":
-        hi = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
-        lo = score_piv.rank(axis=1, ascending=True, method="first").le(5).astype(float)
-        w_d = 0.5 * hi.div(hi.sum(axis=1), axis=0) - 0.5 * lo.div(lo.sum(axis=1), axis=0)
+        hi_w = topk_weights_tie_fair(score_piv, k=5, ascending=False)
+        lo_w = topk_weights_tie_fair(score_piv, k=5, ascending=True)
+        w_d = 0.5 * hi_w - 0.5 * lo_w
         return w_d.rolling(20, min_periods=1).mean()
 
     raise ValueError(f"Unknown rule: {rule}")
@@ -234,8 +260,7 @@ def main():
 
                 # Compute weights once per rule (using scalar proxy if vol-targeted per date)
                 if rule == "Top5_Tr20_VolTg":
-                    sel = score_piv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
-                    w_tr = sel.div(sel.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0).rolling(20, min_periods=1).mean()
+                    w_tr = topk_weights_tie_fair(score_piv, k=5).rolling(20, min_periods=1).mean()
                     mv = mkt_vol_all.reindex(w_tr.index).ffill()
                     scale_s = pd.Series(np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0), index=w_tr.index)
                     w = w_tr.mul(scale_s, axis=0)

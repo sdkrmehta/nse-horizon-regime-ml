@@ -1,0 +1,26 @@
+{
+  "n_oos_days": 1359,
+  "n_oos_years": 5.39,
+  "ref_strategy_te_ann_pct": 4.44,
+  "se_ann_alpha_pp": 1.93,
+  "mde_ann_alpha_80pct_pp": 5.4,
+  "years_for_80pct_power_at_3pp_alpha": 17.2,
+  "ic_mde_by_horizon": {
+    "1d": {
+      "median_nw_se": 0.00798,
+      "mde_ic_80pct": 0.02236
+    },
+    "5d": {
+      "median_nw_se": 0.01297,
+      "mde_ic_80pct": 0.03634
+    },
+    "10d": {
+      "median_nw_se": 0.01721,
+      "mde_ic_80pct": 0.04822
+    },
+    "20d": {
+      "median_nw_se": 0.02119,
+      "mde_ic_80pct": 0.05937
+    }
+  }
+}

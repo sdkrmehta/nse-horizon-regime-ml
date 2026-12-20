@@ -18,8 +18,10 @@ Transaction Costs (from configs/costs.yaml — fixed BEFORE results seen):
 For 5-day horizon:
   - Causal non-overlapping windows: rebalance every 5 trading days
   - Signal = y_pred available ON rebal_date only (no look-ahead mode)
+  - Drops trailing all-NaN target windows and incomplete (<5 day) stub windows
   - Return = 5-day cumulative return for held stocks (annualized with 252/5)
-  - Exact one-way weight turnover: sum(|w_t - w_{t-1}|) * half_RT
+  - Two-way weight turnover: sum(|w_t - w_{t-1}|); one-way = 0.5 * two-way.
+    Cost = two_way_turnover * (rt_cost + slippage) / 2 == one_way_turnover * (rt_cost + slippage).
 
 Metrics computed per model × split × horizon:
   - Cumulative return
@@ -166,7 +168,8 @@ def backtest_1d(
             weights   = pd.Series(0.0, index=signal_pivot.columns)
             gross_ret = 0.0
 
-        # Exact one-way weight turnover (charges exits to cash properly)
+        # Two-way weight turnover: sum(|w_t - w_{t-1}|); charges exits to cash properly.
+        # Cost = half_rt_cost * two_way_turnover == full_rt_cost * one_way_turnover.
         turnover = float((weights - prev_weights).abs().sum())
         cost     = half_rt_cost * turnover
         net_ret  = gross_ret - cost
@@ -182,7 +185,10 @@ def backtest_1d(
     gross_m = compute_portfolio_metrics(gross_daily, "gross", TRADING_DAYS_PER_YEAR)
     net_m   = compute_portfolio_metrics(net_daily,   "net",   TRADING_DAYS_PER_YEAR)
     metrics = {**gross_m, **net_m}
-    metrics["annual_turnover"] = round(float(np.mean(turnovers)) * TRADING_DAYS_PER_YEAR, 2)
+    two_way_ann = float(np.mean(turnovers)) * TRADING_DAYS_PER_YEAR
+    metrics["annual_turnover_two_way"] = round(two_way_ann, 2)
+    metrics["annual_turnover_one_way"] = round(0.5 * two_way_ann, 2)
+    metrics["annual_turnover"] = metrics["annual_turnover_one_way"]
 
     return metrics, gross_daily, net_daily
 
@@ -212,7 +218,9 @@ def backtest_5d(
     prev_weights = pd.Series(0.0, index=all_tickers)
 
     for window in windows:
-        if len(window) == 0:
+        # Skip incomplete stub windows (<5 days) to avoid counting partial boundary
+        # windows as full 5d periods or crossing into the next split's year.
+        if len(window) < 5:
             continue
 
         rebal_date = window[0]
@@ -220,8 +228,13 @@ def backtest_5d(
         # Defensive dedup by Ticker
         day0 = day0.drop_duplicates(subset="Ticker", keep="first").set_index("Ticker")
 
+        ticker_rets_raw = day0["fwd_return_5d"].reindex(all_tickers)
+        # Skip trailing all-NaN target dates (prevents phantom 0%-return 5d windows)
+        if ticker_rets_raw.notna().sum() == 0:
+            continue
+
         ticker_signals = day0["y_pred"].reindex(all_tickers).fillna(0.0).astype(float)
-        ticker_rets    = day0["fwd_return_5d"].reindex(all_tickers).fillna(0.0)
+        ticker_rets    = ticker_rets_raw.fillna(0.0)
         n_long         = ticker_signals.sum()
 
         if n_long > 0:
@@ -231,7 +244,7 @@ def backtest_5d(
             weights   = pd.Series(0.0, index=all_tickers)
             gross_ret = 0.0
 
-        # Exact one-way weight turnover (charges exits to cash properly)
+        # Two-way weight turnover: sum(|w_t - w_{t-1}|); half_rt_cost charges exact RT.
         turnover = float((weights - prev_weights).abs().sum())
         cost     = half_rt_cost * turnover
         net_ret  = gross_ret - cost
@@ -248,7 +261,10 @@ def backtest_5d(
     gross_m = compute_portfolio_metrics(gross_period, "gross", periods_per_year)
     net_m   = compute_portfolio_metrics(net_period,   "net",   periods_per_year)
     metrics = {**gross_m, **net_m}
-    metrics["annual_turnover"] = round(float(np.mean(turnovers)) * periods_per_year, 2) if turnovers else 0.0
+    two_way_ann = float(np.mean(turnovers)) * periods_per_year if turnovers else 0.0
+    metrics["annual_turnover_two_way"] = round(two_way_ann, 2)
+    metrics["annual_turnover_one_way"] = round(0.5 * two_way_ann, 2)
+    metrics["annual_turnover"] = metrics["annual_turnover_one_way"]
 
     return metrics, gross_period, net_period
 
@@ -289,8 +305,9 @@ def backtest_per_regime(
     half_rt_cost: float,
     split_label: str,
 ) -> dict:
-    """Compute per-regime metrics on the CONTIGUOUS backtest return stream
-    (avoiding fake turnover jumps across non-adjacent regime dates)."""
+    """Compute per-regime non-compounded period statistics on the CONTIGUOUS
+    backtest return stream. Avoids both fake turnover jumps AND invalid
+    compounded CAGR/MaxDD on stitched non-adjacent regime dates."""
     regime_col = REGIME_COL_MAP.get(split_label)
     if regime_col not in preds.columns:
         regime_col = "regime" if "regime" in preds.columns else None
@@ -317,10 +334,15 @@ def backtest_per_regime(
         mask = reg_aligned == regime_id
         if mask.sum() < 5:
             continue
-        gm = compute_portfolio_metrics(gross_s[mask], "gross", ppy)
-        nm = compute_portfolio_metrics(net_s[mask], "net", ppy)
-        for key, val in {**gm, **nm}.items():
-            result[f"regime_{regime_name}_{key}"] = val
+        gs = gross_s[mask].dropna()
+        ns = net_s[mask].dropna()
+        result[f"regime_{regime_name}_n_periods"] = int(len(ns))
+        result[f"regime_{regime_name}_gross_mean_period_ret"] = round(float(gs.mean()), 6)
+        result[f"regime_{regime_name}_gross_ann_mean_ret"] = round(float(gs.mean() * ppy), 4)
+        result[f"regime_{regime_name}_gross_hit_rate"] = round(float((gs > 0).mean()), 4)
+        result[f"regime_{regime_name}_net_mean_period_ret"] = round(float(ns.mean()), 6)
+        result[f"regime_{regime_name}_net_ann_mean_ret"] = round(float(ns.mean() * ppy), 4)
+        result[f"regime_{regime_name}_net_hit_rate"] = round(float((ns > 0).mean()), 4)
 
     return result
 
@@ -339,7 +361,7 @@ def main():
     # Transaction cost: corrected NSE equity delivery statutory RT (23 bps) + 5 bps slippage = 28 bps
     rt_cost      = cost_cfg["round_trip_cost_pct"]           # 0.0023 = 23 bps statutory RT (both-side STT)
     slippage     = cost_cfg.get("slippage_bps", 5) / 10000  # 5 bps
-    half_rt_cost = (rt_cost + slippage) / 2                 # applied per unit one-way weight turnover
+    half_rt_cost = (rt_cost + slippage) / 2                 # applied per unit two-way turnover (= RT per one-way)
     logger.info("Round-trip cost: %.1f bps | Slippage: %.0f bps | Effective RT: %.1f bps | Half-RT: %.2f bps",
                 rt_cost * 10000, slippage * 10000, (rt_cost + slippage) * 10000, half_rt_cost * 10000)
 

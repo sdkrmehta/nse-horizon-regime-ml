@@ -14,7 +14,7 @@ We evaluate two research tracks on **top liquid NSE-listed Indian large-cap stoc
 - **Regime-aware analysis**: Low, medium, and high volatility market states (training-only quantile thresholds)
 - **Strict leakage-controlled validation**: Walk-forward with `h + 1` unique-date label purging and 5-day embargo (**24/24 audits PASSED**)
 - **Adjusted, stationary feature engineering**: Split/dividend-adjusted OHLC indicators, normalized MA/MACD/ATR ratios, bounded log volume changes, `^NSEI` context, rolling beta, microstructure, and cross-sectional ranks/z-scores
-- **Economic evaluation**: Exact daily mark-to-market returns, exact one-way weight turnover `sum(|w_t - w_{t-1}|)`, staggered tranches, `CoreTilt`, volatility targeting, **verified NSE delivery costs (`23 bps` statutory both-side STT / `28 bps` primary effective RT / `35 bps` conservative / `10 bps` L/S)**, `rf = 6%` excess Sharpe, `^NSEI` benchmark comparison, Newey–West HAC, BH-FDR (`M = 96`), and Deflated Sharpe Ratio (DSR)
+- **Economic evaluation**: Exact daily mark-to-market returns, standard **one-way turnover** `0.5 × sum(|w_t - w_{t-1}|)` (two-way gross notional = `2×`), tie-fair top-5 allocation, staggered tranches, `CoreTilt`, volatility targeting, **verified NSE delivery costs (`22.25 → 23 bps` statutory both-side STT / `28 bps` primary effective RT / `35 bps` conservative / `10 bps` L/S)**, `rf = 6%` excess Sharpe, PR-vs-TR benchmark decomposition (`^NSEI PR` vs `EW-15 PR` vs `EW-15 TR`), Newey–West HAC, BH-FDR (`M = 96`), multi-pool dynamic DSR, and statistical power analysis
 - **Feature stability analysis**: SHAP-based importance across regimes and retraining windows
 - **Full reproducibility**: Frozen configs, logged seeds, Kaggle notebooks (`01`–`06`)
 
@@ -99,7 +99,7 @@ flowchart TD
 
 4. **Predictive Modeling Layer (`notebooks/`)**:
    - Trains and evaluates five distinct model paradigms under frozen hyperparameter constraints (`configs/models.yaml`): Naive Majority Baseline, Regularized Logistic Regression, Shallow Random Forest, Gradient Boosted Trees (XGBoost), and a 20-day sequence LSTM.
-   - Produces 204,000 out-of-sample prediction rows across splits and horizons stored under `artifacts/kaggle/`.
+   - Produces **204,000** out-of-sample prediction rows (`163,200` ML + `40,800` LSTM; `450` trailing NaN-target rows excluded when computing `203,550`-row legacy regression metrics) stored under `artifacts/kaggle/`. *(Disclosure: legacy `artifacts/kaggle/` CSVs used zero purge/embargo; `split_1` has `18,435` train rows for both `1d` and `5d`.)*
 
 5. **Economic Evaluation & Explainability Layer (`src/portfolio_backtest.py`, `src/robustness_analysis.py`, `src/shap_explainability.py`, `src/regression_metrics.py`)**:
    - Evaluates a realistic long-only trading portfolio subjected to **23 bps statutory NSE delivery RT (both-side STT) + 5 bps slippage = 28 bps effective RT**.
@@ -218,9 +218,9 @@ To execute the local stages sequentially:
 
 ## Experimental Results
 
-> **Post-Audit Update (2026-12):** All costs have been corrected to include **0.10% STT on BOTH buy and sell legs** (`23 bps` statutory RT + `5 bps` slippage = **`28 bps` effective RT**; `rf = 6%` excess Sharpe). Legacy `artifacts/kaggle/` predictions (**Track B**) are preserved intact and re-evaluated with exact turnover and proper probabilistic calibration (`Brier`, `LogLoss`, `Brier_Skill`, 10-bin `ECE`). **Track A (v2)** (`artifacts/upgraded_models/`, Notebooks 04–06, `81,060 / 81,060` aligned keys, **24/24 strict leakage audits PASSED**) has been re-evaluated with Newey–West HAC, BH-FDR (`M = 96`), paired tests, internal style-factor proxies, DSR, `^NSEI` survivorship benchmark, v2 regime/horizon tests, and a direct RQ4 leakage ablation (`src/rq4_leakage_ablation.py`). *Note: `src/train_upgraded_models.py` and `notebooks/05_upgraded_tabular_kaggle.ipynb` carry inner-split scaling/imputation/binarization patches; existing `notebook-5` CSVs predate the patch and should be regenerated on Kaggle GPU.*
+> **Audited Update (2026-12-20):** All costs reflect **0.10% STT on BOTH buy and sell legs** (Oct 2024 true-to-label NSE fee `0.00297%` → **`22.25 bps` → `23 bps` statutory RT + `5 bps` slippage = `28 bps` effective RT**; `rf = 6%`; Zerodha CDSL DP charge `INR 15.93`/scrip/sell-day caveat). Turnover is reported using standard **one-way turnover** (`0.5 × Σ|w_t − w_{t−1}|`; two-way = `2×`). **Track B** (`artifacts/kaggle/`) is preserved as an **unpurged legacy reference** (`split_1` `train_rows = 18,435` at both `1d`/`5d`, non-reproducible from patched `notebooks/01–03`), re-evaluated with complete non-overlapping 5d windows (dropping trailing all-NaN & `<5`-day stub windows). **Track A (v2)** re-runs all 15 NB05 models locally from patched `src/train_upgraded_models.py` (`artifacts/upgraded_models/predictions_all_splits.csv` — zero `inner_va`/test scaler leak, causal per-date `XGB_Rank_CS` binarization; exact `81,060 / 81,060` 3-way key alignment with NB04/06), uses tie-fair top-5 allocation across *all* scripts, decomposes `EW-15 TR` vs `EW-15 PR` vs `^NSEI PR`, computes multi-pool dynamic DSR (zero hardcoding), quantifies `2025-03-18` stale-bar sensitivity (`max|ΔIC| = 0.00501`), adds statistical power analysis, re-runs reproducible **75-feature Fixed-150 SHAP**, and decouples RQ4 into **4 protocols**.
 
-### 1. Track B — Pre-Fix Baseline Re-Evaluated (`28 bps` Effective RT, Exact Turnover)
+### 1. Track B — Unpurged Legacy Baseline Re-Evaluated (`28 bps` Effective RT, Full 5d Windows)
 
 | Horizon | Model | Gross (0 bps) | Net (23 bps) | **Net (28 bps)** | Gross Sharpe | Max DD | LogLoss | Brier Skill |
 |:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -229,52 +229,52 @@ To execute the local stages sequentially:
 | 1d | XGBoost | 26.36% | −1.38% | **−6.54%** | 1.44 | −14.87% | 0.6978 | −0.0098 |
 | 1d | Random Forest | 24.53% | −3.63% | **−8.85%** | 1.33 | −16.44% | 0.6935 | −0.0016 |
 | 1d | Logistic Regression | 13.81% | −9.68% | **−14.10%** | 0.85 | −15.32% | 0.6945 | −0.0037 |
-| **5d** | **Naive** | 18.66% | 18.50% | **18.46%** | 1.21 | −11.43% | 15.9080 | −0.8546 |
-| 5d | Small LSTM | 19.01% | 17.21% | **16.82%** | 1.21 | −11.26% | 0.6944 | −0.0091 |
-| 5d | XGBoost | 18.60% | 13.87% | **12.87%** | 1.21 | −13.80% | 0.7027 | −0.0242 |
-| 5d | Random Forest | 13.16% | 6.90% | **5.58%** | 0.99 | −14.84% | 0.6948 | −0.0101 |
-| 5d | Logistic Regression | 8.65% | 2.94% | **1.74%** | 0.66 | −13.94% | 0.6967 | −0.0138 |
+| **5d** | **Naive** | 17.57% | 17.41% | **17.38%** | 1.17 | −11.43% | 15.9080 | −0.8546 |
+| 5d | Small LSTM | 17.97% | 16.16% | **15.77%** | 1.17 | −11.26% | 0.6944 | −0.0091 |
+| 5d | XGBoost | 17.71% | 12.97% | **11.97%** | 1.17 | −13.80% | 0.7027 | −0.0242 |
+| 5d | Random Forest | 11.96% | 5.73% | **4.42%** | 0.94 | −14.84% | 0.6948 | −0.0101 |
+| 5d | Logistic Regression | 8.01% | 2.34% | **1.16%** | 0.62 | −13.94% | 0.6967 | −0.0138 |
 
 ### 2. Track A (v2) — Cross-Sectional IC, BH-FDR (`M = 96`) & `28 bps` RT Trading Audit
 
-- **Benchmarks (`2020-01-01` to `2025-06-26`, `n = 1,359`):** `EW-15 Survivors` **`18.29%`** (`Sh0 = 0.97`, `Sh6 = 0.66`, `DD = −37.60%`) vs **`^NSEI` Nifty 50** **`14.79%`** (`Sh0 = 0.83`, `Sh6 = 0.51`, `DD = −38.44%`) → **`+3.49 pp/yr` survivorship gap**.
-- **IC Multiple Testing (`24` base models × `4` horizons = `96` NW-HAC tests):** `32/96` pass `nw_p < 0.05`, **`18/96` pass BH-FDR `q < 0.05` (all 18 at `1d`, `0/72` at `5d/10d/20d`)**, `13/96` pass Bonferroni.
-- **Top `1d`:** `XGB_Rank_CS = +0.0365` (`NW t = +5.00`, `q = 5.6e-5`, beats `Reversal2d` by `+0.0182, p = 0.0043`); `RF_Raw = +0.0337` (`NW t = +4.25`, beats `Reversal2d` by `+0.0154, p = 0.0066`).
+- **PR vs TR Benchmark Decomposition (`2020-01-01` to `2025-06-26`, `n = 1,359`):** `^NSEI PR` (Yahoo `Adj Close == Close`, ex-dividends) **`14.79%`** | `EW-15 PR` (`Close`, ex-dividends) **`16.83%`** (`+2.03 pp/yr` price/EW/survivorship) | `EW-15 TR` (`Adj Close`, incl. dividends) **`18.29%`** (`+1.46 pp/yr` dividends; total gap `+3.49 pp/yr`).
+- **IC Multiple Testing (`24` base models × `4` horizons = `96` NW-HAC tests, reproduced NB05):** `34/96` pass `nw_p < 0.05`, **`20/96` pass BH-FDR `q < 0.05` (`1d: 18`, `10d: 1`, `20d: 1`)**, `10/96` pass Bonferroni.
+- **Top `1d`:** `ElasticNet_CS = +0.0346` (`NW t = +4.01, q = 1.2e-3`), `LogReg_CS = +0.0339` (`+4.25`), `RF_Raw = +0.0328` (`+4.16`, beats `Reversal2d` by `+0.0145, p = 0.0151`), `CatBoost_Rank_CS = +0.0327` (`+4.17`); `XGB_Rank_CS = +0.0272` (`+3.41`). Note: `XGB_Cls_Base36` (35 features, legacy key) passes FDR at `10d` (`+0.0390, q = 0.0259, n = 1,299`) and `20d` (`+0.0592, q = 0.0098, n = 1,332`).
 - **Controlled neural A/B (`ANN_RankMLP_CS` vs `ANN_ResMLP_CS`, 13,633 params):** `IC+ListNet` beats Huber significantly only at `5d` (`+0.0103, p = 0.0273`).
-- **No significant lift** from `XGB_Cls_Raw` (75 feat) over `XGB_Cls_Base36` (35 feat) (`p = 0.57–0.98`) or `XGB_Rank_CS` over `Ridge_CS` (`p = 0.065–0.735`).
+- **Statistical power (`5.39` OOS yrs, `4.44%` TE):** `SE(α) = 1.93 pp/yr`, 80%-power MDE = **`5.40 pp/yr`** (`17.2` yrs needed for `3 pp/yr` alpha).
 
-| Strategy (`28 bps` RT, tie-fair, date-matched `EW-15`) | Net CAGR | `Sh0` | `Sh6` | Max DD | Turn/yr | `α` vs EW (`NW t`) | Style `α` (`t`) | `DSR_24` (full pool) |
-|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| `10d LSTM_Huber_CS Top5Tr20` | **21.15%** | 1.07 | 0.77 | −36.81% | 16.2× | +2.73% (+1.14) | +2.37% (+1.02) | 0.002 |
-| `10d RF_Raw Top5Tr20` | **20.93%** | 1.05 | 0.75 | −39.70% | 15.0× | +2.64% (+1.12) | +2.24% (+1.02) | 0.002 |
-| `20d XGB_Cls_Base36 Top5Tr20` | **21.17%** | 1.06 | 0.76 | −36.75% | 14.4× | +2.94% (+1.36) | +2.55% (+1.20) | 0.004 |
-| `5d SuperEns_Core3 Top5Tr20` | 20.34% | 1.04 | 0.74 | −38.39% | 16.1× | +2.17% (+1.14) | +1.51% (+0.95) | 0.001 |
-| `10d LSTM_Huber_CS VolTg6` (6% cash) | 19.90% | **1.29** | **0.89** | **−22.50%** | 16.2× | +2.69% (+1.29) | +3.68% (+1.34) | 0.003 |
-| `1d Ensemble_CS EW_Pos` *(daily)* | **−5.01%** | — | — | — | 173.2× | −21.60% (−9.66) | — | — |
+| Strategy (`28 bps` RT, tie-fair, one-way turnover, date-matched `EW-15 TR`) | Net CAGR | `Sh0` | `Sh6` | Max DD | 1-Way/yr | `α` vs EW (`NW t`) | Style `α` (`t`) | `DSR_full` | `DSR_T20` |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `10d LSTM_Huber_CS Top5Tr20` | **21.15%** | 1.07 | 0.77 | −36.81% | 8.1× | +2.73% (+1.14) | +2.37% (+1.02) | 0.003 | 0.191 |
+| `20d XGB_Cls_Base36 Top5Tr20` | **21.16%** | 1.10 | 0.79 | −37.12% | 8.1× | +2.74% (+1.36) | +1.94% (+1.03) | 0.007 | 0.295 |
+| `5d SuperEns_Core3 Top5Tr20` | 19.64% | 1.01 | 0.71 | −37.56% | 8.0× | +1.57% (+0.82) | +1.04% (+0.63) | 0.001 | 0.106 |
+| `10d RF_Raw Top5Tr20` | 17.22% | 0.91 | 0.60 | −40.75% | 7.7× | −0.58% (−0.25) | −1.08% (−0.52) | 0.000 | 0.013 |
+| `10d LSTM_Huber_CS VolTg6` (6% cash) | 19.90% | **1.29** | **0.89** | **−22.50%** | 8.1× | +2.69% (+1.29) | +3.68% (+1.34) | 0.004 | 0.233 |
+| `1d Ensemble_CS EW_Pos` *(daily)* | **−4.31%** | −0.11 | −0.39 | −44.45% | 86.1× | −20.87% (−7.91) | — | — | — |
 
-*(Even restricting the DSR pool strictly to `Top5_Tranche_20d` (`n = 56`, `std_ann = 0.387`) gives `DSR ≤ 0.247` at `N=24`, `0.161` at `N=56`. Complete audit in `results/tables/v2_*.csv` and [RESULTS.md](RESULTS.md); figures in `results/figures/v2_fig1`–`v2_fig8`.)*
+*(Dynamic DSR pools: full 294-strategy grid `≤ 0.007`; tie-fair NB05 `Top5Tr20`-only `n = 56, std = 0.430 → ≤ 0.295` [`0.191` at `N=56`, `0.123` at `N=124`]; unified `24×4` NB04+05+06 `Top5Tr20` `n = 96, std = 0.369 → ≤ 0.398` [`0.237` at `N=96`]; NW-adjusted `Top5Tr20` `≤ 0.272`. Complete audit in `results/tables/v2_*.csv` and [RESULTS.md](RESULTS.md); figures in `results/figures/v2_fig1`–`v2_fig8`.)*
 
-### 3. Direct RQ4 Empirical Leakage Ablation (`src/rq4_leakage_ablation.py`, 75 Features)
+### 3. Decoupled 4-Protocol RQ4 Empirical Leakage Ablation (`src/rq4_leakage_ablation.py`, 75 Features)
 
-Random 5-fold CV inflates ROC-AUC over purged+embargoed walk-forward by **`+0.0129` to `+0.0390`** (`1d`), **`+0.0359` to `+0.0960`** (`5d`), **`+0.0472` to `+0.1213`** (`10d`), and **`+0.0456` to `+0.1374`** (`20d`: `XGB_Cls_Raw` `0.6642` leaked vs `0.5268` clean). Unpurged WF vs clean WF shows `+0.0094` boundary AUC inflation for `20d XGB_Cls_Raw` (`0.5362 → 0.5268`).
+Random 5-fold CV inflates ROC-AUC over purged+embargoed walk-forward by **`+0.0129` to `+0.1374`** (`20d XGB_Cls_Raw`: `0.6642` leaked vs `0.5268` clean). Across all 12 expanding WF pairs, boundary purging is modest and symmetric around zero: `Unpurged_WF_CleanScaler − Clean` averages **`+0.0005` AUC** (median `−0.0001`, `6/12` negative, range `[−0.0042, +0.0079]`) and **`−0.0002` CS-IC** (`4/12` negative); `Unpurged_WF_ScalerLeak − Clean` averages **`+0.0004` AUC** (`6/12` negative).
 
 ### Core Research Findings
-1. **1d cross-sectional ranking skill is real:** `18/96` tests survive BH-FDR `q < 0.05` (all at `1d`), and `XGB_Rank_CS`/`RF_Raw` significantly beat `Reversal2d`.
-2. **Multi-day signals do not survive FDR:** `0/72` tests at `5d/10d/20d` pass BH-FDR `q < 0.05`.
-3. **Both-side STT delivery costs (`28 bps` RT) eliminate high-turnover returns:** Daily `EW_Pos` loses `−5.01%`, while 20-day tranches retain `20.3–21.2%` CAGR — yet zero strategies beat `EW-15` significantly (`max NW t = +1.36`, `DSR ≤ 0.004` full pool / `≤ 0.247` `Top5_Tr20`-only).
-4. **Random CV creates massive illusory multi-day skill:** Up to `+0.1374` AUC inflation and `+0.0886` CS-IC inflation at `20d`.
-5. **Survivorship & data breadth are the binding constraints:** `EW-15` beats `^NSEI` by `+3.49 pp/yr`. Next step for top-tier publication: point-in-time Nifty 100/200 (+ delisted), orthogonal feeds (`^INDIAVIX`, delivery %, FII/DII), IIMA 4-factor regressions, Kaggle retrain of patched NB05, and a fresh post-2025 H2 holdout.
+1. **1d cross-sectional ranking skill is real:** `20/96` tests pass BH-FDR `q < 0.05` (`1d: 18`, `10d: 1`, `20d: 1`); `RF_Raw` beats `Reversal2d` significantly at `1d` (`p = 0.0151`).
+2. **Both-side STT delivery costs (`28 bps` RT) eliminate high-turnover returns:** Daily `1d Ensemble_CS EW_Pos` loses `−4.31%` (`86.1×/yr` one-way), while 20-day tranches retain `21.2%` CAGR — yet zero strategies beat `EW-15 TR` significantly (`max NW t = +1.36`, `DSR ≤ 0.007` full / `≤ 0.295` `Top5Tr20` / `≤ 0.398` unified `24×4`).
+3. **Random CV creates massive illusory multi-day skill:** Up to `+0.1374` AUC inflation and `+0.0886` CS-IC inflation at `20d`; pure boundary purging on long expanding windows averages `+0.0005` AUC.
+4. **Dividends & survivorship drive the `+3.49 pp/yr` `^NSEI` gap:** `+1.46 pp/yr` dividends + `+2.03 pp/yr` price/EW/survivorship.
+5. **External work still required for journal submission:** Point-in-time Nifty 100/200 (+ delisted) & Nifty 50 TRI, IIMA 4-factor regressions, orthogonal feeds (`^INDIAVIX`, delivery %, FII/DII), unified-framework neural/CatBoost ablation, and an untouched post-2025 H2 holdout.
 
 ### Research Questions & Hypothesis Verdicts (Post-Audit)
 
 | Question / Hypothesis | Core Finding | Verdict |
 |:---|:---|:---:|
-| **RQ1 / H1**: Performance across regimes | v2 Cochran `Q` `p < 0.05`: `2/60` (below chance); year confounding (`2020` 67% High, `2023` 78% Low) | **Not Confirmed** |
-| **RQ2 / H2**: Ranking across horizons | Moderate v2 concordance (`W = 0.4945, p = 0.0035`); `1d vs 10d ρ = −0.135`, `5d vs 10d/20d ρ ≈ 0.57` | **Partially Confirmed** |
-| **RQ3 / H3**: Regime-conditional selection | v2 (`28 bps`): beats RF at `1d/5d` (`+2.66/+1.21 pp`), trails RF at `10d/20d` (`−1.39/−0.28 pp`) | **Mixed / Inconclusive** |
-| **RQ4 / H5**: Leakage control impact | Random 5-Fold inflates AUC `+0.0129`–`+0.1374` (`20d XGB: 0.6642 → 0.5268`); purge cuts `+0.0094` | **Strongly Confirmed** |
-| **RQ5 / H4**: Predictive vs trading edge | `1d`: `18/24` FDR ICs yet `−5.01%` daily net; Track B `1d XGB` drops `26.36% → −6.54%` at `28 bps` | **Strongly Confirmed** |
-| **RQ6**: Feature importance stability | Clean 36-feat SHAP: `1d W = 0.5090`, `5d W = 0.5355` (`p < 0.001`); regime `r = 0.845–0.972` | **Moderately Confirmed** |
+| **RQ1 / H1**: Performance across regimes | v2 Cochran `Q` `p < 0.05`: `2/60` (below chance); `mkt_regime` year confounding (`2020`: `82.9%` High, `2023`: `72.2%` Low) | **Not Confirmed** |
+| **RQ2 / H2**: Ranking across horizons | Unrounded v2 concordance (`W = 0.4565, p = 0.0091`); `1d vs 10d ρ = +0.046`, `5d vs 20d ρ = +0.404` | **Partially Confirmed** |
+| **RQ3 / H3**: Regime-conditional selection | v2 (`28 bps`): beats RF by `+0.33` to `+1.63 pp`, max `NW t = +1.03` vs `EW-15 TR` | **Mixed / Inconclusive** |
+| **RQ4 / H5**: Leakage control impact | Random 5-Fold inflates AUC `+0.0129`–`+0.1374`; pure expanding-WF boundary purge averages `+0.0005` AUC | **Confirmed (Random CV Severe)** |
+| **RQ5 / H4**: Predictive vs trading edge | `1d`: `18/24` FDR ICs yet `−4.31%` daily net; Track B `1d XGB` falls `26.36% → −6.54%` at `28 bps` | **Strongly Confirmed** |
+| **RQ6**: Feature importance stability | Fixed-150 75-feat SHAP: `1d W = 0.7489`, `5d W = 0.7605`; regime `r = 0.958–0.994` (`ES` collapsed: `W = 0.539/0.553`) | **Confirmed (Fixed Trees)** |
 
 *For complete tables see [RESULTS.md](RESULTS.md), the auto-generated monograph [reports/final_research_report.md](reports/final_research_report.md), the standalone HTML report [NSE_Stock_Prediction_Research_Report.html](NSE_Stock_Prediction_Research_Report.html), and the LaTeX draft [paper/manuscript.tex](paper/manuscript.tex) (+ verified [paper/references.bib](paper/references.bib)).*
 
@@ -287,7 +287,7 @@ See [reports/final_research_report.md](reports/final_research_report.md) for det
   title={Horizon- and Regime-Specific Machine Learning for Stock Return Prediction: A Leakage-Controlled Evaluation},
   author={<Author Name>},
   year={2026},
-  note={Repository: https://github.com/<username>/horizon-regime-stock-prediction}
+  note={Repository: https://github.com/sdkrmehta/horizon-regime-stock-prediction}
 }
 ```
 

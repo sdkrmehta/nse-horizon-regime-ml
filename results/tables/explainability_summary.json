@@ -1,50 +1,80 @@
 {
+  "n_features": 75,
+  "primary_model": "XGBClassifier_fixed150_depth3_lr0.03_regL5_mcw80_median_imputed",
   "top5_features_1d": [
     {
-      "feature": "return_2d",
-      "mean_abs_shap": 0.016876
+      "feature": "mkt_return_1d",
+      "mean_abs_shap": 0.039987
     },
     {
-      "feature": "price_sma_ratio_20",
-      "mean_abs_shap": 0.013699
+      "feature": "close_loc_value",
+      "mean_abs_shap": 0.028998
     },
     {
-      "feature": "hl_range_pct",
-      "mean_abs_shap": 0.008979
+      "feature": "mkt_sma_20_50_ratio",
+      "mean_abs_shap": 0.024452
     },
     {
-      "feature": "sma_5_20_ratio",
-      "mean_abs_shap": 0.00804
+      "feature": "cs_z_return_2d",
+      "mean_abs_shap": 0.023693
     },
     {
-      "feature": "relative_volume_20",
-      "mean_abs_shap": 0.00776
+      "feature": "overnight_gap_1d",
+      "mean_abs_shap": 0.016244
     }
   ],
   "top5_features_5d": [
     {
-      "feature": "relative_volume_20",
-      "mean_abs_shap": 0.006217
+      "feature": "mkt_sma_20_50_ratio",
+      "mean_abs_shap": 0.069413
     },
     {
-      "feature": "price_sma_ratio_5",
-      "mean_abs_shap": 0.005129
+      "feature": "mkt_vol_20d",
+      "mean_abs_shap": 0.062826
     },
     {
-      "feature": "sma_5_20_ratio",
-      "mean_abs_shap": 0.004441
+      "feature": "mkt_return_5d",
+      "mean_abs_shap": 0.058082
     },
     {
-      "feature": "bb_width_20",
-      "mean_abs_shap": 0.004316
+      "feature": "mkt_return_20d",
+      "mean_abs_shap": 0.031685
     },
     {
-      "feature": "volatility_20d",
-      "mean_abs_shap": 0.003984
+      "feature": "mkt_price_sma_ratio_50",
+      "mean_abs_shap": 0.025738
     }
   ],
-  "stability_spearman_1d": 0.4284,
-  "stability_spearman_5d": 0.4131,
-  "kendalls_W_1d": 0.509,
-  "kendalls_W_5d": 0.5355
+  "stability_spearman_1d": 0.6961,
+  "stability_spearman_5d": 0.7088,
+  "kendalls_W_1d": 0.7489,
+  "kendalls_W_5d": 0.7605,
+  "es_kendalls_W_1d": 0.5392,
+  "es_kendalls_W_5d": 0.5526,
+  "es_stability_spearman_1d": 0.4109,
+  "es_stability_spearman_5d": 0.4864,
+  "es_max_split_mass_share_5d": 0.349,
+  "fx150_max_split_mass_share_5d": 0.219,
+  "regime_spearman": {
+    "1d": {
+      "Low_vs_Medium": 0.9728,
+      "High_vs_Low": 0.9579,
+      "High_vs_Medium": 0.9905
+    },
+    "5d": {
+      "Low_vs_Medium": 0.9904,
+      "High_vs_Low": 0.9733,
+      "High_vs_Medium": 0.9854
+    },
+    "10d": {
+      "Low_vs_Medium": 0.9935,
+      "High_vs_Low": 0.9754,
+      "High_vs_Medium": 0.9859
+    },
+    "20d": {
+      "Low_vs_Medium": 0.9904,
+      "High_vs_Low": 0.9765,
+      "High_vs_Medium": 0.9905
+    }
+  }
 }

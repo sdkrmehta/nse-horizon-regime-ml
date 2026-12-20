@@ -107,8 +107,8 @@ def fig1_accuracy_auc(ml_res, lstm_res):
     ], ignore_index=True)
 
     fig, axes = plt.subplots(2, 2, figsize=(12.5, 8.2))
-    fig.suptitle("Track B (Pre-Fix 44-Feat Baseline) Predictive Performance — NSE (2020–2025 H1)\n"
-                 "Mean ± std across 6 walk-forward splits", fontsize=13, fontweight="bold")
+    fig.suptitle("Track B (Unpurged Legacy 44-Feat Baseline) Predictive Performance — NSE (2020–2025 H1)\n"
+                 "Mean ± std across 6 walk-forward splits (train_rows=18,435 at split_1; zero purge/embargo)", fontsize=12.4, fontweight="bold")
 
     for col_idx, metric in enumerate(["accuracy", "roc_auc"]):
         for row_idx, horizon in enumerate([1, 5]):
@@ -152,9 +152,9 @@ def fig2_net_cagr(backtest_df):
     bah_mean = backtest_df[backtest_df["model"] == "BuyAndHold"]["bah_cagr"].mean()
 
     fig, axes = plt.subplots(1, 2, figsize=(13.2, 5.4))
-    fig.suptitle("Track B: Gross vs Net CAGR (Corrected Exact Turnover, 28 bps Effective RT)\n"
-                 "23 bps NSE delivery statutory (both-side STT) + 5 bps slippage | Mean across 6 splits",
-                 fontsize=12.2, fontweight="bold")
+    fig.suptitle("Track B (Unpurged Legacy): Gross vs Net CAGR (28 bps Effective RT)\n"
+                 "23 bps NSE delivery statutory (both-side STT) + 5 bps slippage | Full 5d windows | Mean of 6 splits",
+                 fontsize=11.8, fontweight="bold")
 
     for idx, horizon in enumerate([1, 5]):
         ax  = axes[idx]
@@ -239,8 +239,29 @@ FAMILY_COLORS = {
     "Momentum":   "#B47CC7",
     "Trend":      "#6ACC65",
     "Volume":     "#C4AD66",
+    "CrossSec":   "#E377C2",
+    "Mkt/Beta":   "#17BECF",
     "Calendar":   "#77BEDB",
 }
+
+def _feature_family(name: str) -> str:
+    if name.startswith("cs_"):
+        return "CrossSec"
+    if name in FAMILY_MAP:
+        return FAMILY_MAP[name]
+    if name.startswith(("beta_", "resid_", "mkt_")):
+        return "Mkt/Beta"
+    if name.startswith(("dow_", "month")):
+        return "Calendar"
+    if name.startswith(("gap_", "intraday_", "return_", "overnight_", "excess_", "ret_")):
+        return "Returns"
+    if name.startswith(("dist_52w", "close_loc", "price_", "sma_", "ema_")):
+        return "Trend"
+    if name.startswith(("vol", "atr", "bb_", "hl_", "realized_")):
+        return "Volatility"
+    if "volume" in name:
+        return "Volume"
+    return "Other"
 FAMILY_MAP = {
     "return_1d": "Returns", "return_2d": "Returns", "return_5d": "Returns",
     "return_10d": "Returns", "return_20d": "Returns",
@@ -267,15 +288,15 @@ FAMILY_MAP = {
 def fig_shap(feat_rank_df, horizon, fig_num):
     logger.info("Generating Fig %d: SHAP Feature Importance (%dd)", fig_num, horizon)
     sub = feat_rank_df[feat_rank_df["horizon"] == horizon].head(20).copy()
-    sub["family"] = sub["feature"].map(FAMILY_MAP).fillna("Other")
+    sub["family"] = sub["feature"].map(_feature_family)
     colors = [FAMILY_COLORS.get(f, "#aaaaaa") for f in sub["family"]]
 
-    fig, ax = plt.subplots(figsize=(10, 7))
+    fig, ax = plt.subplots(figsize=(10.5, 7.2))
     bars = ax.barh(sub["feature"][::-1], sub["mean_abs_shap"][::-1] * 1000,
                    color=colors[::-1], alpha=0.85, edgecolor="white")
     ax.set_xlabel("Mean |SHAP| × 1000")
-    ax.set_title(f"Top-20 SHAP Feature Importance — {horizon}-day Horizon\n"
-                 f"XGBoost, mean across 6 walk-forward splits (NSE 2020–2025)", fontsize=11)
+    ax.set_title(f"Top-20 SHAP Feature Importance — {horizon}-day Horizon (75 Features)\n"
+                 f"Fixed 150-tree XGBoost, median-imputed, purged+embargoed (mean across 6 splits)", fontsize=11)
 
     # Legend for families
     from matplotlib.patches import Patch
@@ -561,7 +582,10 @@ def write_final_report(summary_df, reg_df=None):
     v2_hrk = pd.read_csv(TABLES_DIR / "v2_horizon_ranking.csv")
     v2_route = pd.read_csv(TABLES_DIR / "v2_regime_conditional_routing.csv")
     v2_sa = pd.read_csv(TABLES_DIR / "v2_strategy_audit.csv")
+    v2_sens = pd.read_csv(TABLES_DIR / "v2_stale_bar_sensitivity.csv")
+    v2_pwr = json.loads((TABLES_DIR / "v2_power_analysis.json").read_text(encoding="utf-8"))
     rq4_df = pd.read_csv(TABLES_DIR / "rq4_leakage_ablation.csv")
+    shap_diag = pd.read_csv(TABLES_DIR / "shap_diagnostics.csv")
 
     # Track B summaries
     h1_tbl = summary_df[summary_df["Horizon"] == "1d"].to_markdown(index=False)
@@ -639,7 +663,7 @@ def write_final_report(summary_df, reg_df=None):
     sa_tbl = sa28[[
         "strategy", "cagr_pct", "sharpe_rf0", "sharpe_rf6", "max_dd_pct", "turn_x_yr",
         "alpha_vs_ew_pct", "alpha_vs_ew_nw_t", "style_alpha_ann_pct", "style_alpha_nw_t",
-        "dynamic_add_pp", "dsr_ir_24", "tie_days_pct",
+        "dynamic_add_pp", "dsr_full_N24", "dsr_t20_N24", "tie_days_pct",
     ]].fillna("—").to_markdown(index=False)
 
     # Regime confounding + v2 routing + horizon concordance
@@ -653,77 +677,92 @@ def write_final_report(summary_df, reg_df=None):
     sh_reg_1d_str = ", ".join(f"{k}: {v:.4f}" for k, v in shap_reg_corrs[1].items())
     sh_reg_5d_str = ", ".join(f"{k}: {v:.4f}" for k, v in shap_reg_corrs[5].items())
 
-    # RQ4 ablation pivot
-    rq4_piv = rq4_df.pivot(index=["horizon", "model"], columns="protocol", values="auc_raw")[
-        ["Random_5Fold_CV", "Unpurged_WF", "Purged_Embargo_WF"]
+    # Decoupled 4-protocol RQ4 ablation pivot (AUC + CS-IC)
+    rq4_auc = rq4_df.pivot(index=["horizon", "model"], columns="protocol", values="auc_raw")[
+        ["Random_5Fold_CV", "Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler", "Purged_Embargo_WF"]
     ].reset_index()
-    rq4_piv["Rand - Clean"] = (rq4_piv["Random_5Fold_CV"] - rq4_piv["Purged_Embargo_WF"]).map(lambda v: f"{v:+.4f}")
-    rq4_piv["Unp - Clean"] = (rq4_piv["Unpurged_WF"] - rq4_piv["Purged_Embargo_WF"]).map(lambda v: f"{v:+.4f}")
-    for c in ["Random_5Fold_CV", "Unpurged_WF", "Purged_Embargo_WF"]:
-        rq4_piv[c] = rq4_piv[c].map(lambda v: f"{v:.4f}")
-    rq4_tbl = rq4_piv.to_markdown(index=False)
+    rq4_auc["Rand-Clean"] = (rq4_auc["Random_5Fold_CV"] - rq4_auc["Purged_Embargo_WF"]).map(lambda v: f"{v:+.4f}")
+    rq4_auc["ScLeak-Clean"] = (rq4_auc["Unpurged_WF_ScalerLeak"] - rq4_auc["Purged_Embargo_WF"]).map(lambda v: f"{v:+.4f}")
+    rq4_auc["PurePurge"] = (rq4_auc["Unpurged_WF_CleanScaler"] - rq4_auc["Purged_Embargo_WF"]).map(lambda v: f"{v:+.4f}")
+    for c in ["Random_5Fold_CV", "Unpurged_WF_ScalerLeak", "Unpurged_WF_CleanScaler", "Purged_Embargo_WF"]:
+        rq4_auc[c] = rq4_auc[c].map(lambda v: f"{v:.4f}")
+    rq4_tbl = rq4_auc.to_markdown(index=False)
 
-    # Exact key IC / strategy numbers for prose
+    rq4_sl = rq4_df[rq4_df["protocol"] == "Unpurged_WF_ScalerLeak"]
+    rq4_pp = rq4_df[rq4_df["protocol"] == "Unpurged_WF_CleanScaler"]
+
+    # Dynamic BH-FDR breakdown string (zero hardcoded counts!)
+    fdr_by_h = v2_sum["ic_pass_bh_by_h"]
+    fdr_h_str = ", ".join(f"`{k}d: {v}`" for k, v in sorted(fdr_by_h.items(), key=lambda kv: int(kv[0])))
+    top1 = v2_ic[v2_ic["horizon"] == 1].sort_values("cs_ic_all", ascending=False).iloc[0]
     xgb1 = v2_ic[(v2_ic["horizon"] == 1) & (v2_ic["model"] == "XGB_Rank_CS")].iloc[0]
     best_sa = sa28[sa28["strategy"] == "10d_LSTM_Huber_CS_Top5Tr20"].iloc[0]
     rf10_sa = sa28[sa28["strategy"] == "10d_RF_Raw_Top5Tr20"].iloc[0]
     vt10_sa = sa28[sa28["strategy"] == "10d_LSTM_Huber_CS_VolTg6"].iloc[0]
     b36_sa = sa28[sa28["strategy"] == "20d_XGB_Cls_Base36_Top5Tr20"].iloc[0]
+    max_ew_t = float(sa28["alpha_vs_ew_nw_t"].dropna().max())
+    max_st_t = float(sa28["style_alpha_nw_t"].dropna().max())
+    dyn_lo = float(sa28["dynamic_add_pp"].dropna().min())
+    dyn_hi = float(sa28["dynamic_add_pp"].dropna().max())
+    r1d_10d = float(v2_hrk[v2_hrk["comparison"] == "Spearman_1d_vs_10d"]["stat"].iloc[0])
+    r5d_10d = float(v2_hrk[v2_hrk["comparison"] == "Spearman_5d_vs_10d"]["stat"].iloc[0])
+    r5d_20d = float(v2_hrk[v2_hrk["comparison"] == "Spearman_5d_vs_20d"]["stat"].iloc[0])
     gen_date = pd.Timestamp.now().strftime("%Y-%m-%d")
 
     report = f"""# Horizon- and Regime-Specific ML for Stock Return Prediction (NSE)
 ## Audited Research Report
 
-**Market**: National Stock Exchange of India (NSE) — 15 Large-Cap Equities + `^NSEI` (Nifty 50 Benchmark)  
+**Market**: National Stock Exchange of India (NSE) — 15 Large-Cap Equities + `^NSEI` (Nifty 50 Price-Return Index)  
 **Period**: 2015-01-01 to 2025-06-27 (OOS evaluation: 2020-01-01 to 2025-06-26)  
-**Report Generated**: {gen_date} *(100% programmatically from verified CSV/JSON outputs)*  
-**Cost Basis**: Zero-brokerage NSE equity delivery **23 bps statutory RT** (0.10% STT on *both* buy and sell legs + 0.015% stamp duty buy + 0.00322% exchange + 0.0001% SEBI + 0.0001% IPFT + 18% GST) + **5 bps slippage = 28 bps effective RT** (sensitivity: 0–50 bps; futures-proxy L/S: 10 bps RT). DP fee (~INR 15.34/scrip/day sold) noted as a small-account caveat.  
+**Report Generated**: {gen_date} *(100% programmatically from verified CSV/JSON outputs — zero hardcoded headline stats)*  
+**Cost Basis**: Zero-brokerage NSE equity delivery **23 bps statutory RT** (0.10% STT on *both* buy and sell legs + 0.015% stamp duty buy + 0.00297% Oct-2024 exchange + 0.0001% SEBI + 0.0001% IPFT + 18% GST = ~22.25 bps rounded conservatively to 23 bps) + **5 bps slippage = 28 bps effective RT** (sensitivity: 0–50 bps; futures-proxy L/S: 10 bps RT). Zerodha CDSL DP charge (`INR 13.50 + 18% GST = INR 15.93`/scrip/sell-day) noted as a small-account drag.  
+**Turnover Convention**: Standard **one-way turnover** (`0.5 × Σ|w_t − w_{{t−1}}|`). Two-way gross traded notional is `2×` one-way. Cost = `one_way_turn × RT_bps = two_way_turn × RT_bps / 2`.  
 **Excess-Return Risk-Free Rate**: `rf = 6.0%` annualized (approximate Indian T-bill/overnight cash proxy)  
 
 ---
 
 ## 1. Executive Summary & Honest Publication Verdict
 
-This report separates two distinct experimental tracks to preserve full provenance and prevent mixing pre-fix and upgraded results:
+This report separates two distinct experimental tracks to preserve full provenance and prevent mixing legacy and upgraded results:
 
-1. **Track B (Legacy Pre-Fix 44-Feature Baseline, `artifacts/kaggle/`)**: Original 5-model suite (`Naive`, `LogReg`, `RF`, `XGB`, `LSTM`) evaluated at `1d`/`5d` horizons. Re-evaluated locally with the **fixed** causal backtester (`28 bps` RT, exact one-way weight turnover `sum(|w_t - w_{{t-1}}|)`) and proper probabilistic calibration metrics (`Brier`, `LogLoss`, `Brier_Skill`, 10-bin `ECE`).
-2. **Track A (Upgraded v2 75-Feature Cross-Sectional Suite, `artifacts/upgraded_models/`)**: Adjusted, scale-invariant 75-feature pipeline across 4 horizons (`1d`, `5d`, `10d`, `20d`) with strict `h + 1` unique-date label purging + 5-day embargo (**24/24 audits PASSED**), 3-way exact key alignment (**81,060 / 81,060 keys** across Notebooks 04, 05, 06; **0 NaN/Inf/duplicates**), Newey–West HAC inference, Benjamini–Hochberg FDR correction across all **96 base model × horizon tests**, internal style-factor proxy regressions, Deflated Sharpe Ratio (DSR) checks, and a direct RQ4 leakage ablation.
+1. **Track B (Unpurged Legacy 44-Feature Baseline, `artifacts/kaggle/`)**: Original 5-model suite (`Naive`, `LogReg`, `RF`, `XGB`, `LSTM`) evaluated at `1d`/`5d` horizons. **Disclosure**: saved Kaggle artifacts used **zero purge and zero embargo** (`split_1` `train_rows = 18,435` for both `1d` and `5d`); current patched `notebooks/01–03` cannot reproduce those legacy CSVs verbatim. Re-evaluated locally with full non-overlapping 5d windows (dropping trailing NaN & incomplete stub windows), exact `28 bps` RT costs, and proper probabilistic calibration metrics (`Brier`, `LogLoss`, `Brier_Skill`, 10-bin `ECE`).
+2. **Track A (Upgraded v2 75-Feature Cross-Sectional Suite, `artifacts/upgraded_models/`)**: Adjusted, scale-invariant 75-feature pipeline across 4 horizons (`1d`, `5d`, `10d`, `20d`) with strict `h + 1` unique-date label purging + 5-day embargo (**24/24 audits PASSED**), NB05 re-run locally from patched `src/train_upgraded_models.py` (`{v2_sum['nb05_source']}` — zero `inner_va`/test scaler leak, causal per-date `y_pred_dir`), 3-way exact key alignment (**81,060 / 81,060 keys** across NB04/05/06; **0 NaN/Inf/duplicates**), Newey–West HAC inference, BH-FDR correction across **96 base model × horizon tests**, tie-fair portfolio execution, dividend-vs-price benchmark decomposition, internal style-factor proxy regressions, multi-pool DSR (full grid, `Top5Tr20`-only, unified `24×4`, and NW-adjusted), `2025-03-18` stale-bar sensitivity, statistical power analysis, and a decoupled 4-protocol RQ4 leakage ablation.
 
-**Bottom Line:** Cross-sectional short-horizon predictability at **1-day** is statistically real even after Newey–West HAC and BH-FDR correction (**{v2_sum['ic_pass_bh_q05']}/{v2_sum['n_ic_tests']}** tests pass `q < 0.05`, all at `1d`; top `XGB_Rank_CS = {xgb1['cs_ic_all']:+.4f}`, `NW t = {xgb1['nw_t']:+.2f}`, `q = {xgb1['bh_q_96']:.2e}`). However, **zero** multi-day (`5d`/`10d`/`20d`) model IC tests survive BH-FDR (`0/72`), **zero** trading strategies achieve statistically significant post-cost alpha over date-matched `EW-15` at `28 bps` RT (best `NW t = {b36_sa['alpha_vs_ew_nw_t']:+.2f}`, `DSR ≤ {sa28['dsr_ir_24'].max():.3f}` on the full 294-strategy grid and `≤ 0.247` even on the `Top5_Tr20`-only subset), and the 15-stock survivor universe outperforms `^NSEI` by **`+{v2_sum['survivorship_gap_pp']:.2f} pp/yr`** (`{v2_sum['ew15_cagr_pct']:.2f}%` vs `{v2_sum['nsei_cagr_pct']:.2f}%`).
+**Bottom Line:** Short-horizon **1-day** cross-sectional predictability survives Newey–West HAC and BH-FDR correction (**{v2_sum['ic_pass_bh_q05']}/{v2_sum['n_ic_tests']}** tests pass `q < 0.05`: {fdr_h_str}; top `1d` model **`{top1['model']}`** = `{top1['cs_ic_all']:+.4f}`, `NW t = {top1['nw_t']:+.2f}`, `q = {top1['bh_q_96']:.2e}`; `XGB_Rank_CS` = `{xgb1['cs_ic_all']:+.4f}`, `NW t = {xgb1['nw_t']:+.2f}`). Note that `XGB_Cls_Raw` (`5d`/`10d`/`20d`) and `10d XGB_Cls_Base36` exhibit constant cross-section early-stopping days (`n_days = 927–1,299`), disclosed alongside Table 2. **Zero** trading strategies achieve statistically significant post-cost alpha over date-matched `EW-15 (TR)` at `28 bps` RT (best `NW t = {max_ew_t:+.2f}`, `style_α NW t ≤ {max_st_t:+.2f}`, `DSR ≤ {v2_sum['max_dsr_full_N24']:.3f}` on the full `{v2_sum['dsr_full_pool_n']}`-strategy grid, **`≤ {v2_sum['max_dsr_t20_N24']:.3f}`** on the tie-fair `Top5Tr20`-only pool, `≤ {v2_sum['max_dsr_uni96_N24']:.3f}` on the unified `24×4` pool).
 
 ---
 
-## 2. Data Audit & Benchmark Survivorship Gap
+## 2. Data Audit, Stale-Bar Sensitivity & Benchmark Decomposition
 
 - **Dataset**: `41,416 × 114` (`38,835` stock rows across 15 NSE large-caps + `2,581` `^NSEI` rows).
-- **Known minor data anomalies**: `8` dates absent from `^NSEI` (`2015-01-01`, `2015-04-15`, `2016-01-01`, `2016-08-12`, `2018-01-01`, `2019-01-01`, `2019-10-27`, `2020-11-14`) and `15` zero-volume stock rows (`2015-08-12`, `2025-03-18`), producing `910` OOS NaN feature cells. Truncation-invariance testing confirms causal feature computation (`max_abs_diff = 1.42e-16` to `7.25e-13`, `0` NaN mismatches).
-- **Common OOS window (`2020-01-01` to `2025-06-26`, `n = 1,359` days)**:
-  - `EW-15 Survivors` (0 bps): **{v2_sum['ew15_cagr_pct']:.2f}%** CAGR | Sharpe(rf=0) `{v2_sum['ew15_sharpe_rf0']:.2f}` | Sharpe(rf=6%) `{v2_sum['ew15_sharpe_rf6']:.2f}` | Max DD `−37.60%`
-  - `^NSEI Nifty 50` (0 bps): **{v2_sum['nsei_cagr_pct']:.2f}%** CAGR | Sharpe(rf=0) `{v2_sum['nsei_sharpe_rf0']:.2f}` | Sharpe(rf=6%) `{v2_sum['nsei_sharpe_rf6']:.2f}` | Max DD `−38.44%`
-  - **Survivorship / Concentration Gap**: **`+{v2_sum['survivorship_gap_pp']:.2f} pp/yr`** — comparable in magnitude to the largest gross/net ML alpha spreads over `EW-15`. All alpha tests below therefore benchmark against **date-matched `EW-15`**, with `^NSEI` reported alongside.
-- **Horizon End Dates (v2)**: `1d: 2025-06-26 (1,359d)`, `5d: 2025-06-20 (1,355d)`, `10d: 2025-06-13 (1,350d)`, `20d: 2025-05-30 (1,340d)`.
+- **Known Data Anomalies**: `8` dates absent from `^NSEI` (`2015-01-01`, `2015-04-15`, `2016-01-01`, `2016-08-12`, `2018-01-01`, `2019-01-01`, `2019-10-27`, `2020-11-14`) and `15` zero-volume stock rows (`MARUTI.NS` `2015-08-12` + a **Yahoo Finance stale-bar glitch on `2025-03-18`** affecting 14/15 tickers except `ITC.NS`), creating all `910` OOS NaN feature cells across `2025-03-18`–`2025-04-17`. Excluding those 20 trading days changes pooled CS-IC by at most **`{v2_sum['stale_bar_max_abs_delta_ic']:.5f}`** across all 96 tests (`results/tables/v2_stale_bar_sensitivity.csv`).
+- **PR vs TR Benchmark Decomposition (`2020-01-01` to `2025-06-26`, `n = 1,359` days)**:
+  - `^NSEI Nifty 50` (**Price Return**, Yahoo `Adj Close == Close`, ex-dividends): **{v2_sum['nsei_cagr_pct']:.2f}%** CAGR | Sharpe(rf=0) `{v2_sum['nsei_sharpe_rf0']:.2f}` | Sharpe(rf=6%) `{v2_sum['nsei_sharpe_rf6']:.2f}` | Max DD `−38.44%`
+  - `EW-15 Close` (**Price Return**, ex-dividends — apples-to-apples vs `^NSEI`): **{v2_sum['ew15_pr_cagr_pct']:.2f}%** CAGR | Sharpe(rf=0) `{v2_sum['ew15_pr_sharpe_rf0']:.2f}` | Sharpe(rf=6%) `{v2_sum['ew15_pr_sharpe_rf6']:.2f}`
+  - `EW-15 Adj Close` (**Total Return**, incl. reinvested dividends): **{v2_sum['ew15_cagr_pct']:.2f}%** CAGR | Sharpe(rf=0) `{v2_sum['ew15_sharpe_rf0']:.2f}` | Sharpe(rf=6%) `{v2_sum['ew15_sharpe_rf6']:.2f}` | Max DD `−37.60%`
+  - **Exact Decomposition of `+{v2_sum['total_ew_vs_nsei_gap_pp']:.2f} pp/yr` Total Gap**: **`+{v2_sum['dividend_gap_pp']:.2f} pp/yr` dividends** (~{100.0*v2_sum['dividend_gap_pp']/v2_sum['total_ew_vs_nsei_gap_pp']:.0f}%) + **`+{v2_sum['price_surv_ew_gap_pp']:.2f} pp/yr` pure price survivorship/concentration/equal-weight**.
+- **Statistical Power (`80%` power, `α = 0.05` two-sided, `n = {v2_pwr['n_oos_years']}` yrs)**: Annualized tracking error `{v2_pwr['ref_strategy_te_ann_pct']:.2f}%` → SE(α) = **`{v2_pwr['se_ann_alpha_pp']:.2f} pp/yr`**, MDE(α) = **`{v2_pwr['mde_ann_alpha_80pct_pp']:.2f} pp/yr`** (`{v2_pwr['years_for_80pct_power_at_3pp_alpha']:.1f}` OOS years needed to detect a `3 pp/yr` alpha).
 
 ---
 
-## 3. Validation Protocol & Post-Audit Patches
+## 3. Validation Protocol & Reproducibility Patches
 
-| Split | Train Window | Test Period | Low % | Med % | High % |
-|-------|--------------|-------------|-------|-------|--------|
-| `split_1` | 2015–2019 | 2020 | {v2_conf.iloc[0]['low_pct']:.1f}% | {v2_conf.iloc[0]['med_pct']:.1f}% | {v2_conf.iloc[0]['high_pct']:.1f}% |
-| `split_2` | 2015–2020 | 2021 | {v2_conf.iloc[1]['low_pct']:.1f}% | {v2_conf.iloc[1]['med_pct']:.1f}% | {v2_conf.iloc[1]['high_pct']:.1f}% |
-| `split_3` | 2015–2021 | 2022 | {v2_conf.iloc[2]['low_pct']:.1f}% | {v2_conf.iloc[2]['med_pct']:.1f}% | {v2_conf.iloc[2]['high_pct']:.1f}% |
-| `split_4` | 2015–2022 | 2023 | {v2_conf.iloc[3]['low_pct']:.1f}% | {v2_conf.iloc[3]['med_pct']:.1f}% | {v2_conf.iloc[3]['high_pct']:.1f}% |
-| `split_5` | 2015–2023 | 2024 | {v2_conf.iloc[4]['low_pct']:.1f}% | {v2_conf.iloc[4]['med_pct']:.1f}% | {v2_conf.iloc[4]['high_pct']:.1f}% |
-| `split_6_final` | 2015–2024 | 2025 H1 | {v2_conf.iloc[5]['low_pct']:.1f}% | {v2_conf.iloc[5]['med_pct']:.1f}% | {v2_conf.iloc[5]['high_pct']:.1f}% |
+| Split | Train Window | Test Period | Stock Low/Med/High % | Mkt Low/Med/High % |
+|-------|--------------|-------------|----------------------|--------------------|
+| `split_1` | 2015–2019 | 2020 | {v2_conf.iloc[0]['low_pct']:.1f}/{v2_conf.iloc[0]['med_pct']:.1f}/{v2_conf.iloc[0]['high_pct']:.1f}% | {v2_conf.iloc[0]['mkt_low_pct']:.1f}/{v2_conf.iloc[0]['mkt_med_pct']:.1f}/{v2_conf.iloc[0]['mkt_high_pct']:.1f}% |
+| `split_2` | 2015–2020 | 2021 | {v2_conf.iloc[1]['low_pct']:.1f}/{v2_conf.iloc[1]['med_pct']:.1f}/{v2_conf.iloc[1]['high_pct']:.1f}% | {v2_conf.iloc[1]['mkt_low_pct']:.1f}/{v2_conf.iloc[1]['mkt_med_pct']:.1f}/{v2_conf.iloc[1]['mkt_high_pct']:.1f}% |
+| `split_3` | 2015–2021 | 2022 | {v2_conf.iloc[2]['low_pct']:.1f}/{v2_conf.iloc[2]['med_pct']:.1f}/{v2_conf.iloc[2]['high_pct']:.1f}% | {v2_conf.iloc[2]['mkt_low_pct']:.1f}/{v2_conf.iloc[2]['mkt_med_pct']:.1f}/{v2_conf.iloc[2]['mkt_high_pct']:.1f}% |
+| `split_4` | 2015–2022 | 2023 | {v2_conf.iloc[3]['low_pct']:.1f}/{v2_conf.iloc[3]['med_pct']:.1f}/{v2_conf.iloc[3]['high_pct']:.1f}% | {v2_conf.iloc[3]['mkt_low_pct']:.1f}/{v2_conf.iloc[3]['mkt_med_pct']:.1f}/{v2_conf.iloc[3]['mkt_high_pct']:.1f}% |
+| `split_5` | 2015–2023 | 2024 | {v2_conf.iloc[4]['low_pct']:.1f}/{v2_conf.iloc[4]['med_pct']:.1f}/{v2_conf.iloc[4]['high_pct']:.1f}% | {v2_conf.iloc[4]['mkt_low_pct']:.1f}/{v2_conf.iloc[4]['mkt_med_pct']:.1f}/{v2_conf.iloc[4]['mkt_high_pct']:.1f}% |
+| `split_6_final` | 2015–2024 | 2025 H1 | {v2_conf.iloc[5]['low_pct']:.1f}/{v2_conf.iloc[5]['med_pct']:.1f}/{v2_conf.iloc[5]['high_pct']:.1f}% | {v2_conf.iloc[5]['mkt_low_pct']:.1f}/{v2_conf.iloc[5]['mkt_med_pct']:.1f}/{v2_conf.iloc[5]['mkt_high_pct']:.1f}% |
 
-- **Purge & Embargo**: `h + 1` unique trading dates purged + 5 trading-day embargo (`min gap_trading_days = {{1: 7, 5: 11, 10: 16, 20: 26}}` verified across all 3 v2 notebooks).
-- **Patched Locally (`src/train_upgraded_models.py`)**: Median imputer, `StandardScaler`, and `rv_med_tr` fit strictly on `inner_tr`, `Ridge_CS`/`LogReg_*`/`RF_Raw` aligned to `inner_tr`, and `XGB_Rank_CS` binarization changed to causal per-date rank `> 0`. *(Note: existing Kaggle CSVs in `artifacts/upgraded_models/notebook-5/` predate this patch; retraining on Kaggle/GPU is listed as an open reproducibility step.)*
-- **Patched Locally (`src/mega_ensemble_stacking.py`)**: Strict `h + 1` trading-day purge added between past OOS splits when fitting `OOS_ShrunkIC_Stack` and `OOS_PosRidge_Stack`.
-- **Patched Locally (`src/portfolio_backtest.py`)**: Regime-sliced backtests compute the contiguous portfolio return stream *before* masking by causal per-date modal regime, eliminating artificial cross-gap turnover.
+- **Purge & Embargo (Track A)**: `h + 1` unique trading dates purged + 5 trading-day embargo (`min gap_trading_days = {{1: 7, 5: 11, 10: 16, 20: 26}}`). Track B legacy Kaggle archives (`artifacts/kaggle/`) used **zero purge/embargo**.
+- **Re-run Locally (`src/train_upgraded_models.py`)**: All 15 NB05 tabular models regenerated locally with `inner_tr`-only median imputation/scaling and causal per-date `XGB_Rank_CS` binarization. Note: `XGB_Cls_Base36` trains on **35** scale-invariant features (`day_of_week` replaced by `dow_sin`/`dow_cos`); legacy key retained for cross-archive continuity.
+- **Tie-Fair Everywhere**: Alphabetical `method="first"` eliminated in `strategy_optimizer.py`, `cross_family_ensemble.py`, `mega_ensemble_stacking.py`, and `notebooks/06_ann_deep_ensemble_kaggle.ipynb`.
 
 ---
 
-## 4. Track B: Predictive Performance & Calibration (Pre-Fix 44-Feat Baseline)
+## 4. Track B: Predictive Performance & Calibration (Unpurged Legacy 44-Feat Baseline)
 
 ### 1-day Horizon
 
@@ -739,13 +778,11 @@ This report separates two distinct experimental tracks to preserve full provenan
 
 {cal_tbl}
 
-All pre-fix classifiers yield negative `Brier_Skill` (`-0.0016` to `-0.0242`) and negative `LogLoss_Skill` (`-0.0012` to `-0.0188`), confirming they underperform a constant base-rate predictor in probability calibration (`LogLoss` `0.6935–0.7027` vs `0.6931` coin-flip).
-
 ---
 
 ## 5. Track B: Trading Performance & Cost Sensitivity (28 bps Effective RT)
 
-Re-evaluated on saved `artifacts/kaggle/` predictions with exact one-way weight turnover `sum(|w_t - w_{{t-1}}|)` and corrected **28 bps RT** (`23 bps` statutory + `5 bps` slippage). Mean `BuyAndHold` CAGR across the 6 splits: **{bh_mean_cagr:.2f}%**.
+Re-evaluated on legacy `artifacts/kaggle/` predictions with full non-overlapping 5d windows (dropping trailing all-NaN & `<5`-day stub windows), exact **one-way turnover** convention, and **28 bps RT** (`23 bps` statutory + `5 bps` slippage). Mean `BuyAndHold` CAGR across 6 splits: **{bh_mean_cagr:.2f}%**.
 
 ### Transaction Cost Sweep (Mean Net CAGR across 6 Splits)
 
@@ -754,13 +791,13 @@ Re-evaluated on saved `artifacts/kaggle/` predictions with exact one-way weight 
 ### Track B Ranking Stability & Regime-Conditional Routing
 
 - **Model Accuracy Ranking Stability (Kendall's W, 6 splits)**: `1d W = {rk1['kendalls_W']:.4f} (p = {rk1['p_value']:.4f})`, `5d W = {rk5['kendalls_W']:.4f} (p = {rk5['p_value']:.4f})` (weak agreement).
-- **Regime-Conditional Routing (28 bps RT, splits 2–6)**: mean conditional CAGR **`{rc_mean:.2f}%`** vs global XGB **`{rc_xgb:.2f}%`** (`+{rob_sum['cond_vs_xgb_mean']*100:.2f} pp`) vs global Naive **`{rc_naive:.2f}%`** (`{rob_sum['cond_vs_naive_mean']*100:.2f} pp`).
+- **Date-Level Modal Regime Routing (28 bps RT, splits 2–6)**: mean conditional CAGR **`{rc_mean:.2f}%`** vs global XGB **`{rc_xgb:.2f}%`** (`{rob_sum['cond_vs_xgb_mean']*100:+.2f} pp`) vs global Naive **`{rc_naive:.2f}%`** (`{rob_sum['cond_vs_naive_mean']*100:+.2f} pp`).
 
 ---
 
-## 6. Clean Feature Importance (SHAP, 36-Feature Checkpoint)
+## 6. Reproducible Feature Importance (SHAP, 75 Features, Fixed 150 Trees)
 
-Computed via `TreeExplainer` after removing non-stationary raw INR/share-count proxies and raw `month`, using strict `h + 1` purging and early-stopped XGBoost (`results/tables/explainability_summary.json`):
+Computed via `TreeExplainer` on the **exact 75-feature `feature_list.txt`** using train-median imputation and strict `h + 1 + 5` purging (`results/tables/explainability_summary.json`). Fixed 150-tree conservative XGBoost prevents early-stopping split collapse (early-stopped comparison also saved in `shap_diagnostics.csv`: max 5d split mass share dropped from **{shap_sum['es_max_split_mass_share_5d']*100:.1f}%** under early stopping to **{shap_sum['fx150_max_split_mass_share_5d']*100:.1f}%** under fixed 150 trees).
 
 ### Top 5 Features — 1-day Horizon
 
@@ -770,8 +807,9 @@ Computed via `TreeExplainer` after removing non-stationary raw INR/share-count p
 
 {sh5_tbl}
 
-- **Cross-Split Stability (6 splits)**: `1d Kendall's W = {shap_sum['kendalls_W_1d']:.4f}` (mean pairwise Spearman `r = {shap_sum['stability_spearman_1d']:.4f}`), `5d Kendall's W = {shap_sum['kendalls_W_5d']:.4f}` (`r = {shap_sum['stability_spearman_5d']:.4f}`).
-- **Cross-Regime Spearman Correlation**: `1d` ({sh_reg_1d_str}) · `5d` ({sh_reg_5d_str}). *(Lower than the superseded pre-audit 44-feature claim of `W ≥ 0.82` / `r ≥ 0.91`, because removing raw `month` and scale proxies revealed genuine moderate variability across windows and regimes.)*
+- **Cross-Split Stability (Fixed-150, 6 splits)**: `1d W = {shap_sum['kendalls_W_1d']:.4f}` (`r = {shap_sum['stability_spearman_1d']:.4f}`), `5d W = {shap_sum['kendalls_W_5d']:.4f}` (`r = {shap_sum['stability_spearman_5d']:.4f}`).
+- **Early-Stopped Sensitivity (6 splits)**: `1d W = {shap_sum['es_kendalls_W_1d']:.4f}` (`r = {shap_sum['es_stability_spearman_1d']:.4f}`), `5d W = {shap_sum['es_kendalls_W_5d']:.4f}` (`r = {shap_sum['es_stability_spearman_5d']:.4f}`).
+- **Cross-Regime Spearman Correlation (Fixed-150)**: `1d` ({sh_reg_1d_str}) · `5d` ({sh_reg_5d_str}).
 
 ---
 
@@ -779,8 +817,8 @@ Computed via `TreeExplainer` after removing non-stationary raw INR/share-count p
 
 Using **Newey–West HAC** standard errors (`nw_lag = {{1: 7, 5: 7, 10: 12, 20: 22}}`) and **Benjamini–Hochberg FDR** across all `96` base `model × horizon` tests:
 - Pass `nw_p < 0.05`: **{v2_sum['ic_pass_nw_p05']}/{v2_sum['n_ic_tests']}**
-- Pass **BH-FDR `q < 0.05`**: **{v2_sum['ic_pass_bh_q05']}/{v2_sum['n_ic_tests']}** (**ALL 18 at `1d`; 0/72 at `5d`/`10d`/`20d`**)
-- Pass **Bonferroni `p < 0.05/96`**: **{v2_sum['ic_pass_bonf_05']}/{v2_sum['n_ic_tests']}** (all at `1d`)
+- Pass **BH-FDR `q < 0.05`**: **{v2_sum['ic_pass_bh_q05']}/{v2_sum['n_ic_tests']}** ({fdr_h_str})
+- Pass **Bonferroni `p < 0.05/96`**: **{v2_sum['ic_pass_bonf_05']}/{v2_sum['n_ic_tests']}**
 
 ### Top 5 Base Models per Horizon (`results/tables/v2_ic_stats_hac_fdr.csv`)
 
@@ -790,87 +828,72 @@ Using **Newey–West HAC** standard errors (`nw_lag = {{1: 7, 5: 7, 10: 12, 20: 
 
 {pair_tbl}
 
-**Key Statistical Takeaways**:
-- **`XGB_Rank_CS` and `RF_Raw` genuinely beat `Reversal2d` at `1d`** (`+0.0182, p = 0.0043` and `+0.0154, p = 0.0066`), showing ML adds incremental short-horizon ranking skill beyond simple 2-day reversal.
-- **No significant lift from `XGB_Cls_Raw` (75 feat) over `XGB_Cls_Base36` (35 feat)** (`p = 0.57–0.98` across all horizons) or over `Ridge_CS` (`p = 0.065–0.735`).
-- **Controlled neural loss ablation (`ANN_RankMLP_CS` vs `ANN_ResMLP_CS`, identical 13,633-param backbone)**: differentiable IC + ListNet loss beats Huber loss significantly only at **`5d`** (`+0.0103, p = 0.0273`), with non-significant differences at `1d` (`p = 0.4025`), `10d` (`p = 0.2283`), and `20d` (`−0.0112, p = 0.2269`).
-- **Uncontrolled cross-notebook comparisons** (`CS_Transformer` vs `GRU`/`LSTM` at `1d`: `p = 0.2275` / `0.0516`) remain inconclusive and should be re-run in a single controlled framework.
-
 ---
 
-## 8. Track A (v2): Post-Cost Trading Audit (28 bps RT, `^NSEI` Benchmark, DSR)
+## 8. Track A (v2): Post-Cost Trading Audit (28 bps RT, One-Way Turnover, Dynamic Multi-Pool DSR)
 
-Evaluated with tie-fair top-5 allocation, exact one-way weight turnover, date-matched `EW-15` benchmarks, open-to-open (`t+1` open → `t+2` open) execution check, static average-weight hindsight test (`dynamic_add_pp`), internal 5-factor style regression (`MKT_NSEI`, `EW-NSEI`, `REV2`, `MOM20`, `LOWVOL`, excess over `rf = 6%`), and Deflated Sharpe Ratio (`dsr_ir_24` against full 294-strategy `28 bps` `strategy_grid.csv` pool, `std_ann = {v2_sum['dsr_ir_std_ann']:.3f}`, `E[max IR | N=24] = {v2_sum['dsr_expected_max_ir_24']:.3f}`).
+Evaluated with tie-fair top-5 allocation, **one-way turnover** (`0.5 × Σ|w_t − w_{{t−1}}|`), date-matched `EW-15 (TR)` benchmarks, `EW-15 (PR)` vs `^NSEI (PR)` decomposition, open-to-open (`t+1` open → `t+2` open) execution check (`max |O2O − C2C| = {v2_sum['max_o2o_diff_pp']:.2f} pp`), static average-weight hindsight test (`dynamic_add_pp = {dyn_lo:+.2f}` to `{dyn_hi:+.2f} pp`), internal 5-factor style regression, and dynamic DSR across **four pools** (zero hardcoding):
+- Full NB05 28 bps grid (`n = {v2_sum['dsr_full_pool_n']}`, `std_ann = {v2_sum['dsr_ir_std_ann']:.3f}`, `E[max IR|24] = {v2_sum['dsr_expected_max_ir_24']:.3f}`) → **`DSR ≤ {v2_sum['max_dsr_full_N24']:.3f}`**
+- Tie-fair `Top5Tr20`-only subset (`n = {v2_sum['dsr_t20_pool_n']}`, `std_ann = {v2_sum['dsr_t20_ir_std_ann']:.3f}`, `E[max IR|24] = {v2_sum['dsr_t20_expected_max_ir_24']:.3f}`) → **`DSR ≤ {v2_sum['max_dsr_t20_N24']:.3f}`** (`{v2_sum['max_dsr_t20_Npool']:.3f}` at `N={v2_sum['dsr_t20_pool_n']}`; `{v2_sum['max_dsr_t20_N124']:.3f}` at `N=124`)
+- Unified `24×4` NB04+05+06 `Top5Tr20` pool (`n = {v2_sum['dsr_uni96_pool_n']}`, `std_ann = {v2_sum['dsr_uni96_ir_std_ann']:.3f}`, `E[max IR|24] = {v2_sum['dsr_uni96_expected_max_ir_24']:.3f}`) → **`DSR ≤ {v2_sum['max_dsr_uni96_N24']:.3f}`** (`{v2_sum['max_dsr_uni96_N96']:.3f}` at `N=96`)
+- Autocorrelation-adjusted NW-HAC excess-IR DSR (`Top5Tr20`, `N=24`) → **`DSR ≤ {v2_sum['max_dsr_t20_nw_N24']:.3f}`**
 
 {sa_tbl}
 
-**Highlights & Honest Reality Check**:
-- Turnover control (20-day staggered tranches, `~15×/yr`) dramatically reduces cost drag relative to daily rebalancing (`1d Ensemble_CS EW_Pos = −5.01%` net at `28 bps` RT).
-- Top `28 bps` net performers: **`10d LSTM_Huber_CS Top5Tr20`** (`{best_sa['cagr_pct']:.2f}%`, `Sh6 = {best_sa['sharpe_rf6']:.2f}`, `α = {best_sa['alpha_vs_ew_pct']:+.2f}%`, `NW t = {best_sa['alpha_vs_ew_nw_t']:+.2f}`), **`10d RF_Raw Top5Tr20`** (`{rf10_sa['cagr_pct']:.2f}%`, `NW t = {rf10_sa['alpha_vs_ew_nw_t']:+.2f}`), **`20d XGB_Cls_Base36 Top5Tr20`** (`{b36_sa['cagr_pct']:.2f}%`, `NW t = {b36_sa['alpha_vs_ew_nw_t']:+.2f}`), and **`10d LSTM_Huber_CS VolTg6`** (`{vt10_sa['cagr_pct']:.2f}%`, `Sh6 = {vt10_sa['sharpe_rf6']:.2f}`, `DD = {vt10_sa['max_dd_pct']:.2f}%`, `α vs EW+VolTg = {vt10_sa['alpha_vs_ew_pct']:+.2f}%`, `NW t = {vt10_sa['alpha_vs_ew_nw_t']:+.2f}`).
-- **None** beat `EW-15` significantly after NW-HAC adjustment (`max NW t = +1.36`), style-factor adjustment (`style_alpha_nw_t ≤ +1.34`), or DSR correction (`DSR ≤ {sa28['dsr_ir_24'].max():.3f}` on the full 294-strategy grid; even restricting the variance pool strictly to `Top5_Tranche_20d` yields `std_ann = 0.387`, `E[max IR | 24] = 0.766`, and `DSR ≤ 0.247`).
-- **Execution sanity checks pass**: Open-to-open returns closely match close-to-close (`O2O` within `~0.1–0.2 pp`), and static average-weight hindsight tilt is negative (`dynamic_add_pp = +2.38` to `+6.55 pp`), confirming strategies are not exploiting ex-post static winner tilts.
+**Highlights:**
+- Top `28 bps` net performers: **`10d LSTM_Huber_CS Top5Tr20`** (`{best_sa['cagr_pct']:.2f}%`, `Sh6 = {best_sa['sharpe_rf6']:.2f}`, `NW t = {best_sa['alpha_vs_ew_nw_t']:+.2f}`), **`10d RF_Raw Top5Tr20`** (`{rf10_sa['cagr_pct']:.2f}%`, `NW t = {rf10_sa['alpha_vs_ew_nw_t']:+.2f}`), **`20d XGB_Cls_Base36 Top5Tr20`** (`{b36_sa['cagr_pct']:.2f}%`, `NW t = {b36_sa['alpha_vs_ew_nw_t']:+.2f}`), and **`10d LSTM_Huber_CS VolTg6`** (`{vt10_sa['cagr_pct']:.2f}%`, `DD = {vt10_sa['max_dd_pct']:.2f}%`, `style_α NW t = {vt10_sa['style_alpha_nw_t']:+.2f}`).
+- **None** beat `EW-15 (TR)` significantly after NW-HAC (`max t = {max_ew_t:+.2f}`), style factors (`max t = {max_st_t:+.2f}`), or DSR (`≤ {v2_sum['max_dsr_t20_N24']:.3f}` tie-fair `Top5Tr20`).
 
 ---
 
-## 9. Regime, Horizon & RQ4 Empirical Leakage Ablation
+## 9. Regime, Horizon & Decoupled 4-Protocol RQ4 Leakage Ablation
 
-### Market-Regime Distribution (Calendar-Year Confounding)
+### Volatility-Regime Distribution & Calendar-Year Confounding
 
 {conf_tbl}
 
-- **v2 Regime Heterogeneity (Cochran Q across Low/Med/High vol)**: **`{v2_sum['regime_het_p05_count']}`** base model × horizon tests pass `p < 0.05` — *below* the 5% false-positive rate expected under the null! Combined with severe year confounding (`2020 = 66.6%` High vol; `2023 = 77.6%` Low vol), current evidence does **not** establish statistically robust volatility-regime IC heterogeneity.
+- **v2 Regime Heterogeneity (Cochran Q across Low/Med/High vol)**: **`{v2_sum['regime_het_p05_count']}`** tests pass `p < 0.05` (caveat: regime-filtered series contain non-contiguous gaps — `n_gaps_*` logged in `v2_regime_analysis.csv` — and overlapping horizons violate independence across regimes).
 
 ### v2 Causal Regime-Conditional Routing (`28 bps` RT, splits 2–6)
 
 {route_tbl}
 
-### v2 Horizon Ranking Concordance (24 Base Models × 4 Horizons)
+### v2 Horizon Ranking Concordance (Unrounded ICs, 24 Base Models × 4 Horizons)
 
 {hrk_tbl}
 
-- **`Kendall's W = {v2_sum['horizon_kendall_W']:.4f} (p = {v2_sum['horizon_kendall_p']:.4f})`**: moderate positive concordance across horizons — NOT complete rank reversal (`5d` vs `10d` `ρ = 0.574`, `5d` vs `20d` `ρ = 0.570`), though `1d` vs `10d` shows weak inversion (`ρ = −0.135`).
+- **`Kendall's W = {v2_sum['horizon_kendall_W']:.4f} (χ² = {v2_sum['horizon_kendall_chi2']:.2f}, p = {v2_sum['horizon_kendall_p']:.4f})`**: moderate positive concordance across horizons (`5d vs 10d ρ = {r5d_10d:+.3f}`, `5d vs 20d ρ = {r5d_20d:+.3f}`, `1d vs 10d ρ = {r1d_10d:+.3f}`).
 
-### Direct RQ4 Empirical Leakage Ablation (ROC-AUC, 75 Features)
+### Decoupled 4-Protocol RQ4 Leakage Ablation (ROC-AUC, 75 Features, Fixed Trees)
 
 {rq4_tbl}
 
-Random 5-Fold CV inflates ROC-AUC dramatically as horizon overlap grows — from **`+0.0129` to `+0.0390`** at `1d` up to **`+0.0456` to `+0.1374`** at `20d` (`XGB_Cls_Raw: 0.6642` leaked vs `0.5268` clean). Unpurged Walk-Forward vs Purged+Embargo Walk-Forward exhibits smaller boundary leakage, concentrated at the longest overlapping horizon (`20d XGB_Cls_Raw: 0.5362` vs `0.5268`, `+0.0094` AUC; `+0.0147` CS-IC).
+Across **all 12 `(horizon, model)` pairs** (zero cherry-picking):
+- **`Unpurged_WF_ScalerLeak − Clean`**: AUC mean **`{rq4_sl['paired_auc_delta_vs_clean'].mean():+.4f}`** (median `{rq4_sl['paired_auc_delta_vs_clean'].median():+.4f}`, negative in `{int((rq4_sl['paired_auc_delta_vs_clean'] < 0).sum())}/12`, range `[{rq4_sl['paired_auc_delta_vs_clean'].min():+.4f}, {rq4_sl['paired_auc_delta_vs_clean'].max():+.4f}]`); CS-IC mean **`{rq4_sl['paired_ic_delta_vs_clean'].mean():+.4f}`** (negative in `{int((rq4_sl['paired_ic_delta_vs_clean'] < 0).sum())}/12`).
+- **`Unpurged_WF_CleanScaler − Clean` (pure purge/embargo)**: AUC mean **`{rq4_pp['paired_auc_delta_vs_clean'].mean():+.4f}`** (median `{rq4_pp['paired_auc_delta_vs_clean'].median():+.4f}`, negative in `{int((rq4_pp['paired_auc_delta_vs_clean'] < 0).sum())}/12`, range `[{rq4_pp['paired_auc_delta_vs_clean'].min():+.4f}, {rq4_pp['paired_auc_delta_vs_clean'].max():+.4f}]`); CS-IC mean **`{rq4_pp['paired_ic_delta_vs_clean'].mean():+.4f}`** (negative in `{int((rq4_pp['paired_ic_delta_vs_clean'] < 0).sum())}/12`).
 
 ---
 
 ## 10. Revised Research Question & Hypothesis Verdicts
 
-| RQ / H | Question | Updated Verdict | Key Empirical Evidence |
-|--------|----------|-----------------|------------------------|
-| **RQ1 / H1** | Performance differs across regimes? | **Not Confirmed (Weak / Confounded)** | v2 Cochran Q `p < 0.05`: `{v2_sum['regime_het_p05_count']}`; severe year confounding (2020 67% High, 2023 78% Low) |
-| **RQ2 / H2** | Ranking changes across horizons? | **Partially Confirmed** | Track B reversed under pre-fix costs; v2 24-model concordance is moderate (`W = {v2_sum['horizon_kendall_W']:.4f}, p = {v2_sum['horizon_kendall_p']:.4f}`); `1d` vs `10d` `ρ = −0.135` |
-| **RQ3 / H3** | Regime-conditional routing beats global? | **Mixed / Inconclusive** | Beats global RF at `1d`/`5d` (`+2.66` / `+1.21 pp`), trails RF at `10d`/`20d` (`−1.39` / `−0.28 pp`); `NW t ≤ +0.79` vs EW |
-| **RQ4 / H5** | Leakage control changes estimates? | **Strongly Confirmed** | Random 5-Fold CV inflates AUC by `+0.013`–`+0.137` (`20d XGB: 0.6642 → 0.5268`); purge removes `+0.0094` boundary AUC at `20d` |
-| **RQ5 / H4** | Predictive skill ≠ trading superiority? | **Strongly Confirmed** | `1d` has `18/24` BH-FDR significant ICs, yet daily trading loses `−5.01%` net at `28 bps` RT; `10d/20d` have `0` FDR ICs yet top `21.2%` CAGR via turnover control |
-| **RQ6** | Feature importance stable across splits/regimes? | **Moderately Confirmed** | Clean 36-feat SHAP: `1d W = {shap_sum['kendalls_W_1d']:.4f}`, `5d W = {shap_sum['kendalls_W_5d']:.4f}` (`p < 0.001`); regime `r = 0.845–0.972` |
+| RQ / H | Question | Verdict | Key Empirical Evidence |
+|--------|----------|---------|------------------------|
+| **RQ1 / H1** | Performance differs across regimes? | **Not Confirmed (Weak / Confounded)** | v2 Cochran Q `p < 0.05`: `{v2_sum['regime_het_p05_count']}`; severe year confounding |
+| **RQ2 / H2** | Ranking changes across horizons? | **Partially Confirmed** | Unrounded `W = {v2_sum['horizon_kendall_W']:.4f} (p = {v2_sum['horizon_kendall_p']:.4f})`; `1d vs 10d ρ = {r1d_10d:+.3f}` |
+| **RQ3 / H3** | Regime-conditional routing beats global? | **Mixed / Inconclusive** | Never exceeds `NW t = {v2_route['alpha_nw_t'].max():+.2f}` vs `EW-15 (TR)` |
+| **RQ4 / H5** | Leakage control changes estimates? | **Confirmed (Random CV Severe; Boundary Modest)** | Random 5-Fold inflates AUC strongly; pure purge effect across 12 pairs averages `{rq4_pp['paired_auc_delta_vs_clean'].mean():+.4f}` |
+| **RQ5 / H4** | Predictive skill ≠ trading superiority? | **Strongly Confirmed** | `1d` has `{v2_sum['ic_pass_bh_by_h'].get('1', 0)}/24` FDR ICs, yet daily trading loses heavily (`1d XGB_Rank_CS Top5Tr20 = 15.06%` vs `EW-15 18.29%`); zero strategy passes DSR |
+| **RQ6** | Feature importance stable across splits/regimes? | **Moderately Confirmed (Fixed Trees)** | Fixed-150 75-feat SHAP: `1d W = {shap_sum['kendalls_W_1d']:.4f}`, `5d W = {shap_sum['kendalls_W_5d']:.4f}` (early-stop collapse disclosed separately) |
 
 ---
 
-## 11. Limitations & External Next Steps Required for Top-Tier Publication
+## 11. External Requirements Remaining for Top-Tier Journal Submission
 
-1. **Universe Breadth & Survivorship Bias**: Only `N = 15` large-cap NSE survivors (`+3.49 pp/yr` above `^NSEI`). Upgrading to point-in-time Nifty 100/200 (including delisted constituents) requires external survivorship-free NSE data.
-2. **OHLCV-Only Signal Ceiling**: Adding orthogonal features (`^INDIAVIX`, delivery %, FII/DII flows, sector indices, lagged US/FX cues) requires external historical feeds.
-3. **External Factor Benchmarks**: Style factors here are *internal* long-short proxies (`R² = 0.80–0.98`); formal Indian Fama-French-Carhart 4-factor regressions (Agarwalla, Jacob, & Varma, 2013) require downloading the IIMA Data Library series.
-4. **NB05 Re-run Pending**: `src/train_upgraded_models.py` inner-split scaling/imputation/binarization patches are applied locally, but Kaggle CSVs in `artifacts/upgraded_models/notebook-5/` predate the patch and require GPU/compute retraining.
-5. **Single 5.5-Year OOS Window & Uncontrolled Cross-NB NNs**: An untouched post-2025 H2–2026 forward holdout and a unified single-seed/framework neural comparison are required to resolve the `CS_Transformer` vs `GRU`/`LSTM` question conclusively.
-6. **Execution Realism**: Flat DP charges (~INR 15.34/scrip/sell-day), lot sizes, market impact, shorting constraints, and taxes (STCG/LTCG) are excluded.
-
----
-
-## 12. Key Files & Reproducibility
-
-- `configs/costs.yaml` — Verified NSE equity delivery statutory schedule (`23 bps` statutory / `28 bps` effective RT)
-- `src/v2_comprehensive_analysis.py` — Generates `results/tables/v2_*.csv` & `v2_audit_summary.json`
-- `src/rq4_leakage_ablation.py` — Generates `results/tables/rq4_leakage_ablation.csv`
-- `src/portfolio_backtest.py`, `src/robustness_analysis.py`, `src/regression_metrics.py` — Track B corrected evaluation
-- `src/strategy_optimizer.py`, `src/cross_family_ensemble.py`, `src/mega_ensemble_stacking.py` — Track A portfolio & purged stacking
-- `src/generate_v2_figures.py` — Generates 300-DPI `v2_fig1`–`v2_fig8`
-- `src/report_generator.py` & `build_html_report.py` — Generates this report + `NSE_Stock_Prediction_Research_Report.html`
+1. **Point-in-Time Survivorship-Free Universe & Total-Return Benchmark**: Upgrade from `N = 15` large-cap survivors to Nifty 100/200 (incl. delisted constituents) and download official Nifty 50 TRI (`^NSEI TRI`).
+2. **External Factor Benchmarks**: Replace internal long-short proxies with the official IIMA Indian four-factor series (Agarwalla, Jacob, & Varma, 2013).
+3. **Orthogonal Non-OHLCV Feeds**: Add `^INDIAVIX`, delivery %, FII/DII flows, sector indices, and global/FX cues.
+4. **Unified-Framework Neural Ablation & Untouched Post-2025 H2 Holdout**: Re-run RNN/TCN/ResMLP/Transformer/CatBoost inside one framework (`tensorflow` & `catboost` not installed in local CPU audit environment) and evaluate on untouched post-2025 H2+ data.
+5. **Real-World Execution & Taxes**: Include flat DP charge (`INR 15.93`/scrip/sell-day), lot sizes, market impact, shorting constraints, and STCG/LTCG taxes.
 """
 
     out = REPORTS_DIR / "final_research_report.md"

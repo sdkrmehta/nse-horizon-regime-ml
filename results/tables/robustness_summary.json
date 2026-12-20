@@ -1,8 +1,8 @@
 {
   "cost_sensitivity_rows": 90,
   "regime_conditional_splits": 5,
-  "cond_vs_xgb_mean": 0.206,
-  "cond_vs_naive_mean": -0.0634,
+  "cond_vs_xgb_mean": 0.1448,
+  "cond_vs_naive_mean": -0.1246,
   "kendalls_W_1d": 0.2778,
   "kendalls_W_5d": 0.3444
 }

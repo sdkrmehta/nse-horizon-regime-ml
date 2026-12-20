@@ -51,7 +51,9 @@ RANDOM_SEED = 42
 EMBARGO_DAYS = 5
 VAL_FRAC = 0.15
 
-# Original clean 36-feature subset (for honest A/B feature ablation)
+# Original clean base subset (35 scale-invariant features; day_of_week replaced by
+# dow_sin/dow_cos in the rebuilt dataset; legacy key `XGB_Cls_Base36` retained for
+# cross-archive continuity with Kaggle NB05 outputs).
 BASE36_PREFIXES = (
     "return_", "price_sma_ratio_", "price_ema_ratio_", "sma_5_20_ratio", "sma_10_50_ratio",
     "rsi_14", "roc_", "williams_r_14", "macd_", "volatility_", "realized_vol_20d",
@@ -421,7 +423,7 @@ def main():
         c for c in feature_cols
         if any(c.startswith(p) for p in BASE36_PREFIXES) and not c.startswith("cs_")
     ]
-    logger.info("Loaded %d features (base36 ablation subset: %d) | horizons: %s",
+    logger.info("Loaded %d features (base36 legacy-key ablation subset: %d actual features) | horizons: %s",
                 len(feature_cols), len(base36_cols), horizons)
 
     df_stocks = df[df["Ticker"] != benchmark].copy().reset_index(drop=True)

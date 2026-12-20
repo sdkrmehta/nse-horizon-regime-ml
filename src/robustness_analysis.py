@@ -40,8 +40,9 @@ def portfolio_metrics(r_arr, periods_per_year=TRADING_DAYS):
 # ── pre-compute arrays for one (model, split, horizon) ───────────────────────
 def build_daily_arrays_1d(sub: pd.DataFrame):
     """
-    Returns (dates, gross_arr, turnover_arr) using exact one-way portfolio
+    Returns (dates, gross_arr, two_way_turnover_arr) using exact two-way portfolio
     weight turnover: sum(|w_t - w_{t-1}|), including exits to cash.
+    (Standard one-way turnover = 0.5 * two_way_turnover.)
     """
     sig_p = sub.pivot_table(index="Date", columns="Ticker",
                              values="y_pred", aggfunc="first").fillna(0)
@@ -75,11 +76,14 @@ def build_period_arrays_5d(sub: pd.DataFrame):
     prev_w      = pd.Series(0.0, index=all_tickers)
     gross_5d, turn_5d = [], []
     for w_dates in windows:
-        if not w_dates:
+        if len(w_dates) < 5:
             continue
         day0 = sub[sub["Date"] == w_dates[0]].drop_duplicates("Ticker", keep="first").set_index("Ticker")
+        rets_raw = day0["fwd_return_5d"].reindex(all_tickers)
+        if rets_raw.notna().sum() == 0:
+            continue
         sigs = day0["y_pred"].reindex(all_tickers).fillna(0.0).astype(float)
-        rets = day0["fwd_return_5d"].reindex(all_tickers).fillna(0.0)
+        rets = rets_raw.fillna(0.0)
         n    = sigs.sum()
         w    = (sigs / n) if n > 0 else pd.Series(0.0, index=all_tickers)
         gross = float((w * rets).sum()) if n > 0 else 0.0
@@ -196,17 +200,23 @@ def regime_conditional(ml_preds, splits_cfg):
                             (ml_preds["horizon"]==1)].copy()
         if regime_col not in test_all.columns: continue
 
-        cond_rows = []
-        for (date, ticker), grp in test_all.groupby(["Date","Ticker"]):
-            rid = grp[regime_col].iloc[0]
-            mdl = best.get(rid, "XGB")
-            sel = grp[grp["model"]==mdl]
-            if sel.empty: sel = grp[grp["model"]=="XGB"]
-            if sel.empty: continue
-            cond_rows.append(sel.iloc[0])
+        # Route by date-level modal market regime (consistent with portfolio rebalancing)
+        date_modal_reg = (
+            test_all.dropna(subset=[regime_col])
+            .groupby("Date")[regime_col]
+            .agg(lambda s: s.mode().iloc[0] if len(s.mode()) > 0 else np.nan)
+        )
+        cond_parts = []
+        for date, d_reg in date_modal_reg.items():
+            mdl = best.get(d_reg, "XGB")
+            sel = test_all[(test_all["Date"] == date) & (test_all["model"] == mdl)]
+            if sel.empty:
+                sel = test_all[(test_all["Date"] == date) & (test_all["model"] == "XGB")]
+            if not sel.empty:
+                cond_parts.append(sel)
 
-        if not cond_rows: continue
-        cond_df = pd.DataFrame(cond_rows)
+        if not cond_parts: continue
+        cond_df = pd.concat(cond_parts, ignore_index=True)
         cond_df["Date"] = pd.to_datetime(cond_df["Date"])
 
         _, cg, ct = build_daily_arrays_1d(cond_df)

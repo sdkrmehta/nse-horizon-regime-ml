@@ -29,7 +29,11 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = PROJECT_ROOT / "data" / "processed" / "features_targets.csv"
-TAB_PREDS = PROJECT_ROOT / "artifacts" / "upgraded_models" / "notebook-5" / "upgraded_tabular_models_artifacts" / "predictions_all_splits.csv"
+_TAB_CANDIDATES = [
+    PROJECT_ROOT / "artifacts" / "upgraded_models" / "predictions_all_splits.csv",
+    PROJECT_ROOT / "artifacts" / "upgraded_models" / "notebook-5" / "upgraded_tabular_models_artifacts" / "predictions_all_splits.csv",
+]
+TAB_PREDS = next((p for p in _TAB_CANDIDATES if p.is_file()), _TAB_CANDIDATES[-1])
 SEQ_PREDS = PROJECT_ROOT / "artifacts" / "upgraded_models" / "notebook-4" / "predictions_all_splits (1).csv"
 OUT_DIR = PROJECT_ROOT / "artifacts" / "upgraded_models"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -102,17 +106,40 @@ def compute_portfolio_metrics(
     ir = float(diff.mean() / d_std * np.sqrt(TRADING_DAYS)) if d_std > 0 else 0.0
     t_stat = float(diff.mean() / (d_std / np.sqrt(len(diff)))) if d_std > 0 else 0.0
     nw_t = newey_west_t_stat(diff.values)
+    two_way_ann = float(turnover.mean()) * TRADING_DAYS
     return {
         "cagr_pct": round(cagr * 100, 2),
         "sharpe": round(sharpe, 2),
         "sharpe_rf6": round(sharpe_rf6, 2),
         "max_dd_pct": round(mdd * 100, 2),
-        "turn_x_yr": round(float(turnover.mean()) * TRADING_DAYS, 1),
+        "turn_x_yr": round(0.5 * two_way_ann, 1),
+        "two_way_turn_x_yr": round(two_way_ann, 1),
         "ann_alpha_pct": round(ann_alpha * 100, 2),
         "ir": round(ir, 2),
         "alpha_t": round(t_stat, 2),
         "alpha_nw_t": round(nw_t, 2),
     }
+
+
+def topk_weights_tie_fair(score_piv: pd.DataFrame, k: int = 5, ascending: bool = False) -> pd.DataFrame:
+    """Permutation-invariant top-k (or bottom-k if ascending=True) selection."""
+    vals = -score_piv.values if ascending else score_piv.values
+    out = np.zeros_like(vals, dtype=float)
+    for i in range(vals.shape[0]):
+        row = vals[i]
+        valid = np.isfinite(row)
+        if valid.sum() == 0:
+            continue
+        r = np.where(valid, row, -np.inf)
+        thresh = np.sort(r)[::-1][min(k - 1, len(row) - 1)]
+        above = (r > thresh) & valid
+        tied = (r == thresh) & valid
+        rem = k - int(above.sum())
+        if above.any():
+            out[i, above] = 1.0 / k
+        if tied.any() and rem > 0:
+            out[i, tied] = (rem / int(tied.sum())) / k
+    return pd.DataFrame(out, index=score_piv.index, columns=score_piv.columns)
 
 
 def simulate_weights(weights: pd.DataFrame, r1: pd.DataFrame, rt_bps: float, cash_daily: float = 0.0):
@@ -244,8 +271,8 @@ def main():
                 q75_s.loc[q75_s.index.isin(dt_sp)] = vol_q75_map[sp]
             q75_s = q75_s.ffill().bfill()
 
-            sel5 = spiv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
-            w_top5_tr20 = sel5.div(sel5.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
+            w_sel5 = topk_weights_tie_fair(spiv, k=5)
+            w_top5_tr20 = w_sel5.rolling(20, min_periods=1).mean()
             mv = mkt_vol_all.reindex(w_top5_tr20.index).ffill()
             scale_s = pd.Series(np.where(mv > q75_s, np.clip(q75_s / mv, 0.4, 1.0), 1.0), index=w_top5_tr20.index)
             w_top5_vt = w_top5_tr20.mul(scale_s, axis=0)
@@ -255,8 +282,8 @@ def main():
             raw_ct = 0.3 + 1.4 * rk_p
             w_ct = raw_ct.div(raw_ct.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
 
-            lo5 = spiv.rank(axis=1, ascending=True, method="first").le(5).astype(float)
-            w_ls = (0.5 * sel5.div(sel5.sum(axis=1), axis=0) - 0.5 * lo5.div(lo5.sum(axis=1), axis=0)).rolling(20, min_periods=1).mean()
+            w_lo5 = topk_weights_tie_fair(spiv, k=5, ascending=True)
+            w_ls = (0.5 * w_sel5 - 0.5 * w_lo5).rolling(20, min_periods=1).mean()
 
             for rule, w, cases in [
                 ("Top5_Tranche_20d", w_top5_tr20, [(23.0, 0.0), (28.0, 0.0), (35.0, 0.0)]),

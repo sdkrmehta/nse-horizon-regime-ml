@@ -255,7 +255,7 @@ class WalkForwardSplitter:
                     logger.warning("  ⚠ %s h=%d: empty test set — skipping", label, horizon)
                     continue
 
-                # ---- 5. Fit scaler on training data ONLY ----
+                # ---- 5. Fit median imputer & scaler on training data ONLY ----
                 X_train_raw = df.loc[train_mask_purged, self.feature_cols]
 
                 valid_feat_cols = [
@@ -263,11 +263,9 @@ class WalkForwardSplitter:
                     if X_train_raw[c].notna().sum() > 10
                 ]
                 scaler = StandardScaler()
-                X_fit = (
-                    X_train_raw[valid_feat_cols]
-                    .replace([np.inf, -np.inf], np.nan)
-                    .fillna(0)
-                )
+                X_clean = X_train_raw[valid_feat_cols].replace([np.inf, -np.inf], np.nan)
+                train_medians = X_clean.median().fillna(0.0)
+                X_fit = X_clean.fillna(train_medians)
                 scaler.fit(X_fit)
 
                 # ---- 6. Actual training date range (post-purge + embargo) ----
