@@ -4,119 +4,239 @@
     "horizon": 1,
     "passed": true,
     "issues": [],
-    "train_date_max": "2019-12-31",
+    "train_date_max": "2019-12-20",
     "test_date_min": "2020-01-01",
-    "purge_count": 0,
-    "embargo_count": 0
+    "purge_count": 15,
+    "embargo_count": 75
   },
   {
     "split": "split_1",
     "horizon": 5,
     "passed": true,
     "issues": [],
-    "train_date_max": "2019-12-24",
+    "train_date_max": "2019-12-16",
     "test_date_min": "2020-01-01",
-    "purge_count": 60,
-    "embargo_count": 60
+    "purge_count": 75,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_1",
+    "horizon": 10,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2019-12-09",
+    "test_date_min": "2020-01-01",
+    "purge_count": 150,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_1",
+    "horizon": 20,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2019-11-25",
+    "test_date_min": "2020-01-01",
+    "purge_count": 300,
+    "embargo_count": 75
   },
   {
     "split": "split_2",
     "horizon": 1,
     "passed": true,
     "issues": [],
-    "train_date_max": "2020-12-31",
+    "train_date_max": "2020-12-22",
     "test_date_min": "2021-01-01",
-    "purge_count": 0,
-    "embargo_count": 0
+    "purge_count": 15,
+    "embargo_count": 75
   },
   {
     "split": "split_2",
     "horizon": 5,
     "passed": true,
     "issues": [],
-    "train_date_max": "2020-12-24",
+    "train_date_max": "2020-12-16",
     "test_date_min": "2021-01-01",
-    "purge_count": 60,
-    "embargo_count": 60
+    "purge_count": 75,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_2",
+    "horizon": 10,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2020-12-09",
+    "test_date_min": "2021-01-01",
+    "purge_count": 150,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_2",
+    "horizon": 20,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2020-11-24",
+    "test_date_min": "2021-01-01",
+    "purge_count": 300,
+    "embargo_count": 75
   },
   {
     "split": "split_3",
     "horizon": 1,
     "passed": true,
     "issues": [],
-    "train_date_max": "2021-12-31",
+    "train_date_max": "2021-12-23",
     "test_date_min": "2022-01-03",
-    "purge_count": 0,
-    "embargo_count": 0
+    "purge_count": 15,
+    "embargo_count": 75
   },
   {
     "split": "split_3",
     "horizon": 5,
     "passed": true,
     "issues": [],
-    "train_date_max": "2021-12-27",
+    "train_date_max": "2021-12-17",
     "test_date_min": "2022-01-03",
-    "purge_count": 60,
-    "embargo_count": 60
+    "purge_count": 75,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_3",
+    "horizon": 10,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2021-12-10",
+    "test_date_min": "2022-01-03",
+    "purge_count": 150,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_3",
+    "horizon": 20,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2021-11-26",
+    "test_date_min": "2022-01-03",
+    "purge_count": 300,
+    "embargo_count": 75
   },
   {
     "split": "split_4",
     "horizon": 1,
     "passed": true,
     "issues": [],
-    "train_date_max": "2022-12-30",
+    "train_date_max": "2022-12-22",
     "test_date_min": "2023-01-02",
-    "purge_count": 0,
-    "embargo_count": 0
+    "purge_count": 15,
+    "embargo_count": 75
   },
   {
     "split": "split_4",
     "horizon": 5,
     "passed": true,
     "issues": [],
-    "train_date_max": "2022-12-26",
+    "train_date_max": "2022-12-16",
     "test_date_min": "2023-01-02",
-    "purge_count": 60,
-    "embargo_count": 60
+    "purge_count": 75,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_4",
+    "horizon": 10,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2022-12-09",
+    "test_date_min": "2023-01-02",
+    "purge_count": 150,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_4",
+    "horizon": 20,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2022-11-25",
+    "test_date_min": "2023-01-02",
+    "purge_count": 300,
+    "embargo_count": 75
   },
   {
     "split": "split_5",
     "horizon": 1,
     "passed": true,
     "issues": [],
-    "train_date_max": "2023-12-29",
+    "train_date_max": "2023-12-20",
     "test_date_min": "2024-01-01",
-    "purge_count": 0,
-    "embargo_count": 0
+    "purge_count": 15,
+    "embargo_count": 75
   },
   {
     "split": "split_5",
     "horizon": 5,
     "passed": true,
     "issues": [],
-    "train_date_max": "2023-12-22",
+    "train_date_max": "2023-12-14",
     "test_date_min": "2024-01-01",
-    "purge_count": 60,
-    "embargo_count": 60
+    "purge_count": 75,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_5",
+    "horizon": 10,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2023-12-07",
+    "test_date_min": "2024-01-01",
+    "purge_count": 150,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_5",
+    "horizon": 20,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2023-11-22",
+    "test_date_min": "2024-01-01",
+    "purge_count": 300,
+    "embargo_count": 75
   },
   {
     "split": "split_6_final",
     "horizon": 1,
     "passed": true,
     "issues": [],
-    "train_date_max": "2024-12-31",
+    "train_date_max": "2024-12-20",
     "test_date_min": "2025-01-01",
-    "purge_count": 0,
-    "embargo_count": 0
+    "purge_count": 15,
+    "embargo_count": 75
   },
   {
     "split": "split_6_final",
     "horizon": 5,
     "passed": true,
     "issues": [],
-    "train_date_max": "2024-12-24",
+    "train_date_max": "2024-12-16",
     "test_date_min": "2025-01-01",
-    "purge_count": 60,
-    "embargo_count": 60
+    "purge_count": 75,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_6_final",
+    "horizon": 10,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2024-12-09",
+    "test_date_min": "2025-01-01",
+    "purge_count": 150,
+    "embargo_count": 75
+  },
+  {
+    "split": "split_6_final",
+    "horizon": 20,
+    "passed": true,
+    "issues": [],
+    "train_date_max": "2024-11-25",
+    "test_date_min": "2025-01-01",
+    "purge_count": 300,
+    "embargo_count": 75
   }
 ]
