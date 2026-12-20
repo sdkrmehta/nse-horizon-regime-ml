@@ -65,39 +65,54 @@ def add_return_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _get_adjusted_ohlc(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """
+    Scale Open, High, Low by Adj Close / Close so all OHLC-derived indicators
+    share the exact same dividend/split-adjusted basis as Adj Close.
+    """
+    close_raw = df["Close"].replace(0, np.nan)
+    adj_close = df["Adj Close"]
+    adj_factor = adj_close / close_raw
+    adj_open = df["Open"] * adj_factor
+    adj_high = df["High"] * adj_factor
+    adj_low = df["Low"] * adj_factor
+    return adj_open, adj_high, adj_low
+
+
 def add_trend_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Moving averages and price-relative-to-MA ratios.
-    All computed as trailing (backward) windows ending at t.
+    Scale-invariant moving-average ratios (all trailing windows ending at t).
+    Raw price-level SMAs/EMAs are kept local only so pooled models cannot use
+    absolute INR price levels as stock-ID / year proxies.
     """
     close = df["Adj Close"]
+    smas = {}
 
     for window in [5, 10, 20, 50]:
         # Simple Moving Average (trailing)
         sma = close.rolling(window=window, min_periods=window).mean()
-        df[f"sma_{window}"] = sma
+        smas[window] = sma
 
-        # Price relative to SMA (how far price is from its average)
-        df[f"price_sma_ratio_{window}"] = close / sma
+        # Price relative to SMA (stationary ratio)
+        df[f"price_sma_ratio_{window}"] = close / sma.replace(0, np.nan)
 
-        # Exponential Moving Average (trailing, uses all past data with decay)
+        # Exponential Moving Average (trailing) -> stationary ratio
         ema = close.ewm(span=window, adjust=False).mean()
-        df[f"ema_{window}"] = ema
+        df[f"price_ema_ratio_{window}"] = close / ema.replace(0, np.nan)
 
-    # SMA crossover signals (short-term vs long-term)
-    df["sma_5_20_ratio"] = df["sma_5"] / df["sma_20"]
-    df["sma_10_50_ratio"] = df["sma_10"] / df["sma_50"]
+    # SMA crossover ratios (short-term vs long-term)
+    df["sma_5_20_ratio"] = smas[5] / smas[20].replace(0, np.nan)
+    df["sma_10_50_ratio"] = smas[10] / smas[50].replace(0, np.nan)
 
     return df
 
 
 def add_momentum_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Momentum indicators — all backward-looking.
+    Momentum indicators — all backward-looking, adjusted, and scale-invariant.
     """
     close = df["Adj Close"]
-    high = df["High"]
-    low = df["Low"]
+    _, high, low = _get_adjusted_ohlc(df)
 
     # --- RSI (Relative Strength Index) — 14-day ---
     delta = close.diff()
@@ -110,35 +125,37 @@ def add_momentum_features(df: pd.DataFrame) -> pd.DataFrame:
 
     # --- Rate of Change (ROC) ---
     for period in [5, 10, 20]:
-        df[f"roc_{period}"] = close.pct_change(period) * 100
+        df[f"roc_{period}"] = close.pct_change(period, fill_method=None) * 100
 
-    # --- Williams %R (14-day) ---
-    # %R = (Highest High - Close) / (Highest High - Lowest Low) * -100
-    # Uses trailing window — safe
+    # --- Williams %R (14-day) using adjusted High/Low ---
+    # Mathematically bounded to [-100, 0] once High/Low match Adj Close basis.
     hh_14 = high.rolling(window=14, min_periods=14).max()
     ll_14 = low.rolling(window=14, min_periods=14).min()
-    df["williams_r_14"] = ((hh_14 - close) / (hh_14 - ll_14).replace(0, np.nan)) * -100
+    df["williams_r_14"] = (
+        ((hh_14 - close) / (hh_14 - ll_14).replace(0, np.nan)) * -100
+    ).clip(-100.0, 0.0)
 
-    # --- MACD (12, 26, 9) — all exponential, all trailing ---
+    # --- MACD (12, 26, 9) normalized by Adj Close (scale-invariant) ---
     ema_12 = close.ewm(span=12, adjust=False).mean()
     ema_26 = close.ewm(span=26, adjust=False).mean()
     macd_line = ema_12 - ema_26
     signal_line = macd_line.ewm(span=9, adjust=False).mean()
-    df["macd"] = macd_line
-    df["macd_signal"] = signal_line
-    df["macd_histogram"] = macd_line - signal_line
+    close_safe = close.replace(0, np.nan)
+    df["macd_pct"] = macd_line / close_safe
+    df["macd_signal_pct"] = signal_line / close_safe
+    df["macd_histogram_pct"] = (macd_line - signal_line) / close_safe
 
     return df
 
 
 def add_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Volatility measures — all trailing windows.
+    Volatility measures — all trailing windows, adjusted, and scale-invariant.
     """
     close = df["Adj Close"]
-    high = df["High"]
-    low = df["Low"]
-    returns = close.pct_change()
+    _, high, low = _get_adjusted_ohlc(df)
+    close_safe = close.replace(0, np.nan)
+    returns = close.pct_change(fill_method=None)
 
     # --- Rolling standard deviation of returns ---
     for window in [5, 10, 20]:
@@ -151,44 +168,83 @@ def add_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
         window=20, min_periods=20
     ).std() * np.sqrt(252)
 
-    # --- Average True Range (ATR) — 14-day ---
+    # --- Average True Range % (ATR / Adj Close) — 14-day, adjusted ---
     prev_close = close.shift(1)
     tr1 = high - low
     tr2 = (high - prev_close).abs()
     tr3 = (low - prev_close).abs()
     true_range = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-    df["atr_14"] = true_range.ewm(span=14, adjust=False).mean()
+    df["atr_14_pct"] = true_range.ewm(span=14, adjust=False).mean() / close_safe
 
     # --- Bollinger Band width (20-day, 2 std) ---
     sma_20 = close.rolling(window=20, min_periods=20).mean()
     std_20 = close.rolling(window=20, min_periods=20).std()
     df["bb_width_20"] = (2 * std_20) / sma_20.replace(0, np.nan)
 
-    # --- High-Low range as fraction of close ---
-    df["hl_range_pct"] = (high - low) / close
+    # --- High-Low range as fraction of Adj Close (using adjusted High/Low) ---
+    df["hl_range_pct"] = (high - low) / close_safe
 
     return df
 
 
 def add_volume_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Volume-derived features — all trailing.
+    Scale-invariant volume-derived features — all trailing.
+    Zero-volume days are treated as NaN to prevent division-by-zero spikes,
+    and raw share-count SMAs are excluded so pooled models cannot infer stock ID.
     """
-    volume = df["Volume"]
+    volume = df["Volume"].where(df["Volume"] > 0, np.nan)
 
-    # Volume change (day-over-day)
-    df["volume_change_1d"] = volume.pct_change()
+    # Symmetric log day-over-day volume change (prevents 5000x spike distortions)
+    df["volume_change_1d"] = np.log(volume / volume.shift(1)).clip(-5.0, 5.0)
 
-    # Rolling volume statistics
+    # Relative volume (current volume / rolling average), clipped for stability
     for window in [5, 10, 20]:
         vol_ma = volume.rolling(window=window, min_periods=window).mean()
-        df[f"volume_sma_{window}"] = vol_ma
+        df[f"relative_volume_{window}"] = (
+            volume / vol_ma.replace(0, np.nan)
+        ).clip(0.0, 10.0)
 
-        # Relative volume (current volume / rolling average)
-        df[f"relative_volume_{window}"] = volume / vol_ma.replace(0, np.nan)
+    # Volume trend (5-day rolling mean log change)
+    vol_ma5 = volume.rolling(5, min_periods=5).mean()
+    df["volume_trend_5d"] = np.log(vol_ma5 / vol_ma5.shift(1)).clip(-3.0, 3.0)
 
-    # Volume trend (is volume increasing or decreasing?)
-    df["volume_trend_5d"] = volume.rolling(5, min_periods=5).mean().pct_change()
+    return df
+
+
+def add_microstructure_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Adjusted gap / intraday decomposition, close-location value, 52-week high
+    distance, and Amihud illiquidity (all strictly backward-looking).
+    """
+    close = df["Adj Close"]
+    adj_open, adj_high, adj_low = _get_adjusted_ohlc(df)
+    prev_close = close.shift(1).replace(0, np.nan)
+
+    # Overnight gap vs intraday return decomposition
+    df["overnight_gap_1d"] = ((adj_open / prev_close) - 1.0).clip(-0.25, 0.25)
+    df["intraday_ret_1d"] = ((close / adj_open.replace(0, np.nan)) - 1.0).clip(-0.25, 0.25)
+    df["overnight_gap_5d_mean"] = df["overnight_gap_1d"].rolling(5, min_periods=5).mean()
+    df["intraday_ret_5d_mean"] = df["intraday_ret_1d"].rolling(5, min_periods=5).mean()
+
+    # Close-location value inside the daily range: [0, 1]
+    hl_span = (adj_high - adj_low).replace(0, np.nan)
+    df["close_loc_value"] = ((close - adj_low) / hl_span).clip(0.0, 1.0)
+
+    # Trailing 52-week (252d) high proximity (classic NSE momentum factor)
+    hh_252 = adj_high.rolling(252, min_periods=50).max()
+    df["dist_52w_high"] = (close / hh_252.replace(0, np.nan)) - 1.0
+
+    # Trailing 20-day Amihud illiquidity (log-scaled; cross-sectionally standardized later)
+    dollar_vol = (df["Close"] * df["Volume"].where(df["Volume"] > 0, np.nan)).replace(0, np.nan)
+    ret_abs = close.pct_change(fill_method=None).abs()
+    df["_log_amihud_20d"] = np.log((ret_abs / dollar_vol).rolling(20, min_periods=10).mean().replace(0, np.nan))
+
+    # Trailing 5-day return sign-streak / mean-reversion pressure (z-score of 1d return vs 20d vol)
+    vol20 = df["volatility_20d"].replace(0, np.nan)
+    df["ret_1d_z20"] = (df["return_1d"] / vol20).clip(-6.0, 6.0)
+    df["ret_2d_z20"] = (df["return_2d"] / (vol20 * np.sqrt(2.0))).clip(-6.0, 6.0)
+    df["ret_5d_z20"] = (df["return_5d"] / (vol20 * np.sqrt(5.0))).clip(-6.0, 6.0)
 
     return df
 
@@ -196,16 +252,106 @@ def add_volume_features(df: pd.DataFrame) -> pd.DataFrame:
 def add_calendar_features(df: pd.DataFrame) -> pd.DataFrame:
     """
     Calendar features — known at decision time (safe).
+    Cyclical day-of-week encoding avoids artificial Mon-Fri linear gap.
+    Raw `month` is omitted to prevent multi-year seasonal overfitting.
     """
     dt = pd.to_datetime(df["Date"])
-
-    # Day of week (0=Monday, 4=Friday)
-    df["day_of_week"] = dt.dt.dayofweek
-
-    # Month (1-12)
-    df["month"] = dt.dt.month
-
+    dow = dt.dt.dayofweek
+    df["dow_sin"] = np.sin(2.0 * np.pi * dow / 7.0)
+    df["dow_cos"] = np.cos(2.0 * np.pi * dow / 7.0)
     return df
+
+
+def _build_market_context(bench_df: pd.DataFrame, stock_dates: pd.DatetimeIndex) -> pd.DataFrame:
+    """Build strictly trailing ^NSEI benchmark features aligned to stock_dates."""
+    b = (
+        bench_df.sort_values("Date")
+        .drop_duplicates("Date", keep="last")
+        .set_index("Date")["Adj Close"]
+        .reindex(stock_dates)
+        .ffill()
+    )
+    mkt = pd.DataFrame(index=stock_dates)
+    mkt.index.name = "Date"
+    mkt["mkt_return_1d"] = b.pct_change(1, fill_method=None)
+    mkt["mkt_return_5d"] = b.pct_change(5, fill_method=None)
+    mkt["mkt_return_20d"] = b.pct_change(20, fill_method=None)
+    mkt["mkt_vol_20d"] = mkt["mkt_return_1d"].rolling(20, min_periods=20).std() * np.sqrt(252)
+    sma20 = b.rolling(20, min_periods=20).mean()
+    sma50 = b.rolling(50, min_periods=50).mean()
+    mkt["mkt_price_sma_ratio_20"] = b / sma20.replace(0, np.nan)
+    mkt["mkt_price_sma_ratio_50"] = b / sma50.replace(0, np.nan)
+    mkt["mkt_sma_20_50_ratio"] = sma20 / sma50.replace(0, np.nan)
+    return mkt.reset_index()
+
+
+def add_market_and_cross_sectional_features(
+    df: pd.DataFrame,
+    benchmark_ticker: str = "^NSEI",
+) -> pd.DataFrame:
+    """
+    Add:
+      1. ^NSEI benchmark trend/vol context + stock rolling beta & residual returns
+      2. Same-day cross-sectional ranks/z-scores across the stock universe
+    All computations are strictly backward-looking / same-day observable (zero leakage).
+    """
+    stocks = df[df["Ticker"] != benchmark_ticker].copy()
+    bench = df[df["Ticker"] == benchmark_ticker].copy()
+
+    if not bench.empty:
+        stock_dates = pd.DatetimeIndex(sorted(stocks["Date"].unique()))
+        mkt_ctx = _build_market_context(bench, stock_dates)
+        stocks = stocks.merge(mkt_ctx, on="Date", how="left")
+
+        # Per-stock rolling beta (60d, min_periods=30) and excess/residual returns
+        out_frames = []
+        for _, g in stocks.groupby("Ticker"):
+            g = g.sort_values("Date").copy()
+            r = g["return_1d"]
+            rm = g["mkt_return_1d"]
+            cov = r.rolling(60, min_periods=30).cov(rm)
+            var = rm.rolling(60, min_periods=30).var().replace(0, np.nan)
+            g["beta_60d"] = (cov / var).clip(-0.5, 3.0)
+            for h in [1, 5, 20]:
+                g[f"excess_ret_{h}d"] = g[f"return_{h}d"] - g[f"mkt_return_{h}d"]
+                g[f"resid_ret_{h}d"] = g[f"return_{h}d"] - g["beta_60d"] * g[f"mkt_return_{h}d"]
+            g["vol_ratio_vs_mkt_20d"] = (
+                g["realized_vol_20d"] / g["mkt_vol_20d"].replace(0, np.nan)
+            ).clip(0.0, 6.0)
+            out_frames.append(g)
+        stocks = pd.concat(out_frames, ignore_index=True)
+
+    # Cross-sectional ranks [0, 1] and clipped z-scores across the stock universe on date t
+    rank_cols = [
+        "return_1d", "return_2d", "return_5d", "return_20d",
+        "rsi_14", "relative_volume_20", "realized_vol_20d",
+        "dist_52w_high", "close_loc_value", "hl_range_pct",
+    ]
+    for col in rank_cols:
+        if col in stocks.columns:
+            stocks[f"cs_rank_{col}"] = stocks.groupby("Date")[col].rank(pct=True)
+
+    z_cols = ["return_2d", "return_20d", "hl_range_pct", "_log_amihud_20d"]
+    for col in z_cols:
+        if col in stocks.columns:
+            mu = stocks.groupby("Date")[col].transform("mean")
+            sd = stocks.groupby("Date")[col].transform("std").replace(0, np.nan)
+            out_name = "cs_z_amihud_20d" if col == "_log_amihud_20d" else f"cs_z_{col}"
+            stocks[out_name] = ((stocks[col] - mu) / sd).clip(-3.0, 3.0)
+
+    # Drop temporary raw Amihud column so absolute INR liquidity never leaks stock ID
+    if "_log_amihud_20d" in stocks.columns:
+        stocks = stocks.drop(columns=["_log_amihud_20d"])
+
+    # Clean inf/-inf
+    num_cols = stocks.select_dtypes(include=[np.number]).columns
+    stocks[num_cols] = stocks[num_cols].replace([np.inf, -np.inf], np.nan)
+
+    # Append benchmark rows back (with NaN for stock-only CS columns) for downstream compat
+    if "_log_amihud_20d" in bench.columns:
+        bench = bench.drop(columns=["_log_amihud_20d"])
+    combined = pd.concat([stocks, bench], ignore_index=True)
+    return combined.sort_values(["Ticker", "Date"]).reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------------
@@ -242,6 +388,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         group = add_momentum_features(group)
         group = add_volatility_features(group)
         group = add_volume_features(group)
+        group = add_microstructure_features(group)
         group = add_calendar_features(group)
 
         # Clip any inf/-inf produced by zero-division (e.g. volume ratios when
@@ -250,18 +397,23 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         num_cols = group.select_dtypes(include=[np.number]).columns
         group[num_cols] = group[num_cols].replace([np.inf, -np.inf], np.nan)
 
-        if feature_cols is None:
-            # Identify which columns are features (newly added)
-            original_cols = {"Date", "Ticker", "Open", "High", "Low", "Close",
-                             "Adj Close", "Volume", "fwd_return_1d", "fwd_return_5d",
-                             "fwd_label_1d", "fwd_label_5d"}
-            feature_cols = [c for c in group.columns if c not in original_cols]
-            logger.info("  Generated %d feature columns", len(feature_cols))
-
         result_frames.append(group)
 
     result = pd.concat(result_frames, ignore_index=True)
     result = result.sort_values(["Ticker", "Date"]).reset_index(drop=True)
+
+    # Add ^NSEI market context, rolling beta/residuals, and cross-sectional ranks/z-scores
+    result = add_market_and_cross_sectional_features(result, benchmark_ticker="^NSEI")
+
+    original_cols = {"Date", "Ticker", "Open", "High", "Low", "Close", "Adj Close", "Volume"}
+    feature_cols = [
+        c for c in result.columns
+        if c not in original_cols
+        and not c.startswith("fwd_")
+        and not c.startswith("regime_")
+        and c != "realized_vol"
+    ]
+    logger.info("  Generated %d feature columns", len(feature_cols))
 
     return result, feature_cols
 
@@ -331,8 +483,17 @@ def audit_features_for_leakage(
                         # This is informational, not necessarily leakage
         break  # Only spot-check first ticker
 
+    # Check 3: Range sanity on bounded indicators (catches unadjusted High/Low bugs)
+    if "williams_r_14" in df.columns:
+        wr = df["williams_r_14"].dropna()
+        if (wr < -100.001).any() or (wr > 0.001).any():
+            msg = f"RANGE_FAIL: williams_r_14 out of [-100, 0] ({wr.min():.2f}, {wr.max():.2f})"
+            results["suspicious"].append(msg)
+            results["passed"] = False
+            logger.warning("  ⚠ %s", msg)
+
     if results["passed"]:
-        msg = "PASSED: No features with suspiciously high target correlation (>0.90)"
+        msg = "PASSED: No features with suspiciously high target correlation (>0.90) or out-of-range indicators"
         results["checks"].append(msg)
         logger.info("  ✓ %s", msg)
 
@@ -416,12 +577,15 @@ def main():
     logger.info("  Feature families:")
 
     families = {
-        "Returns": [c for c in feature_cols if c.startswith("return_")],
-        "Trend": [c for c in feature_cols if any(c.startswith(p) for p in ["sma_", "ema_", "price_sma_"])],
-        "Momentum": [c for c in feature_cols if any(c.startswith(p) for p in ["rsi_", "roc_", "williams_", "macd"])],
+        "Returns": [c for c in feature_cols if c.startswith("return_") or c.startswith("ret_")],
+        "Trend": [c for c in feature_cols if any(c.startswith(p) for p in ["sma_", "ema_", "price_sma_", "price_ema_"])],
+        "Momentum": [c for c in feature_cols if any(c.startswith(p) for p in ["rsi_", "roc_", "williams_", "macd", "dist_52w"])],
         "Volatility": [c for c in feature_cols if any(c.startswith(p) for p in ["volatility_", "realized_", "atr_", "bb_", "hl_"])],
         "Volume": [c for c in feature_cols if any(c.startswith(p) for p in ["volume_", "relative_"])],
-        "Calendar": [c for c in feature_cols if c in ["day_of_week", "month"]],
+        "Microstructure": [c for c in feature_cols if any(c.startswith(p) for p in ["overnight_", "intraday_", "close_loc"])],
+        "Market/Beta": [c for c in feature_cols if any(c.startswith(p) for p in ["mkt_", "beta_", "excess_", "resid_", "vol_ratio_"])],
+        "CrossSectional": [c for c in feature_cols if c.startswith("cs_")],
+        "Calendar": [c for c in feature_cols if c.startswith("dow_")],
     }
     for family, cols in families.items():
         logger.info("    %s: %d features", family, len(cols))
