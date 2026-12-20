@@ -169,7 +169,7 @@ Project/
 
 ### Installation
 ```bash
-git clone https://github.com/<username>/horizon-regime-stock-prediction.git
+git clone https://github.com/sdkrmehta/horizon-regime-stock-prediction.git
 cd horizon-regime-stock-prediction
 pip install -r requirements.txt
 ```
