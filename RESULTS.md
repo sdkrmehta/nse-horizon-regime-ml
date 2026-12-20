@@ -1,7 +1,11 @@
 # Results & Insights Log
 
 > Comprehensive experimental results, validation audits, economic backtests, and feature explainability logs across all 11 research phases.  
-> **Status**: All 11 Phases Complete  | **Market**: National Stock Exchange of India (NSE) | **Universe**: 15 Top Large Caps + Nifty 50
+> **Status**: Phases 1–11 (Legacy Pre-Fix Baseline) + **Phase 12 (Audit Fixes, 75-Feature Upgrade & Notebook 05 Results Complete)** | Notebook 04 (LSTM+GRU) pending Kaggle run  
+> **Market**: National Stock Exchange of India (NSE) | **Universe**: 15 Top Large Caps + Nifty 50
+
+> [!IMPORTANT]
+> **Audit Notice (2026-12):** Phases 5–11 below document the original **pre-fix** 44-feature run (`artifacts/kaggle/`). An audit subsequently identified and fixed: (1) unadjusted `High`/`Low` mixed with `Adj Close` (`williams_r_14` mean `−141.8`, min `−1241.0`), (2) raw INR/share-count proxies and raw `month`, (3) un-deduplicated `ALL_DATES` purge bugs on `h≥5`, (4) LSTM off-by-one sequence alignment & ticker-grouped validation split, (5) `backtest_5d` look-ahead `mode()` and `r/5` Sharpe/DD distortion, (6) `backtest_1d` turnover undercounting, and (7) missing slippage in `robustness_analysis.py`. See **[Phase 12](#phase-12-audit-fixes-upgraded-75-feature-pipeline--notebook-05-results)** for corrected baseline numbers and the new upgraded results.
 
 ---
 
@@ -18,6 +22,7 @@
 - [Phase 10: Final Summary](#phase-10-final-summary)
   - [Figures Gallery](#figures-generated-resultsfigures)
 - [Phase 11: Regression Metrics](#phase-11-regression-metrics)
+- [Phase 12: Audit Fixes, Upgraded 75-Feature Pipeline & Notebook 05 Results](#phase-12-audit-fixes-upgraded-75-feature-pipeline--notebook-05-results)
 - [Key Insights](#key-insights)
 - [Research Question Answers](#research-question-answers)
 - [Hypothesis Test Results](#hypothesis-test-results)
@@ -711,6 +716,110 @@ Updated in Phase 11 to include regression metric columns (MAE, MSE, RMSE, MAPE, 
 
 
 
+
+## Phase 12: Audit Fixes, Upgraded 75-Feature Pipeline & Notebook 05 Results
+*Status: Completed (Notebook 05 Kaggle run + local strategy evaluation) | Notebook 04 (multi-seed LSTM + GRU) pending Kaggle completion*
+
+### A. Corrected Pre-Fix Baseline Backtest (`25 bps` effective RT, exact weight turnover)
+
+Re-running the fixed `src/portfolio_backtest.py` and `src/robustness_analysis.py` on the original saved `artifacts/kaggle/` predictions (exact match to 4 decimal places at 25 bps effective RT):
+
+| Horizon | Model | Old Reported Net CAGR | Corrected Net CAGR (25 bps RT) | Gross CAGR | Gross Sharpe | Gross Max DD |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| **1d** | **Naive** | 18.3% | **18.29%** | 18.46% | 1.18 | −14.25% |
+| 1d | LSTM | 13.7% | 10.30% | 15.80% | 1.02 | −16.25% |
+| 1d | XGB | 13.0% | −3.47% | 26.36% | 1.44 | −14.87% |
+| 1d | RF | 14.3% | −5.75% | 24.53% | 1.33 | −16.44% |
+| 1d | LogReg | 5.0% | −11.47% | 13.82% | 0.85 | −15.32% |
+| **5d** | **Naive** | 19.8% *(Sh 2.71, DD −2.4%)* | **18.49%** | 18.66% | 1.21 | −11.43% |
+| 5d | LSTM | 18.0% | 17.05% | 19.01% | 1.21 | −11.26% |
+| 5d | XGB | 7.5% | 13.47% | 18.60% | 1.21 | −13.80% |
+| 5d | RF | −18.6% | 6.37% | 13.16% | 0.99 | −14.84% |
+| 5d | LogReg | −16.5% | 2.46% | 8.65% | 0.66 | −13.94% |
+
+- Updated proper probabilistic scores (`src/regression_metrics.py`, pre-fix preds): `1d` LogLoss = `0.6935` (RF), `0.6937` (LSTM), `0.6945` (LogReg), `0.6978` (XGB); `5d` LogLoss = `0.6944` (LSTM), `0.6948` (RF), `0.6967` (LogReg), `0.7027` (XGB).
+- Re-run regime-conditional routing (`25 bps` RT, exact weight turnover): mean `cond_cagr = 12.12%` (`vs_xgb = +18.61 pp`, `vs_naive = −5.51 pp`).
+
+### B. Rebuilt Dataset & Strict Validation (`data/processed/`)
+
+- **Rows**: `41,416 × 114` (`38,835` stock rows across 15 stocks + `2,581` `^NSEI` rows)
+- **Features**: `75` adjusted, scale-invariant stationary features (`feature_list.txt`): zero forbidden columns, zero `inf`, zero `|val| > 100`, `williams_r_14` in `[-99.50, -0.43]`, `close_loc_value` in `[0.02, 1.00]`, `beta_60d` in `[-0.26, 2.99]`.
+- **Targets**: `horizons = [1, 5, 10, 20]` — raw (`fwd_return_*`, `fwd_label_*`), benchmark-excess (`fwd_excess_*` vs `^NSEI`), and cross-sectional excess (`fwd_cs_excess_*`, `fwd_cs_label_*`).
+- **Leakage audit**: **24/24 PASSED** (strict `h + 1` unique-date purge + 5-day embargo; `purge_count = 15 / 75 / 150 / 300`, `embargo_count = 75`).
+- **SHAP re-run (36-feature clean checkpoint with XGB early stopping)**: top 1d features `return_2d (0.0169)`, `price_sma_ratio_20 (0.0137)`, `hl_range_pct (0.0090)`, `sma_5_20_ratio (0.0080)`, `relative_volume_20 (0.0078)` — Kendall's `W = 0.5090` (1d), `0.5355` (5d), `p < 0.0001` (raw `month`, `atr_14`, `volume_sma_20` removed).
+
+### C. Upgraded Tabular Models — Notebook 05 (`artifacts/upgraded_models/upgraded_tabular_models_artifacts/model_summary.csv`)
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | CS-IC 2020–24 | **CS-IC 2025 H1** | Splits > 0 | AUC (raw) | AUC (cs) | Acc (raw) | LogLoss |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1d** | **`XGB_Rank_CS`** | **`0.0365`** | **`4.54`** | `0.0363` | **`0.0388`** | **6/6** | 0.5130 | 0.5170 | 0.5106 | — |
+| 1d | **`Ensemble_CS`** | `0.0355` | `4.22` | `0.0344` | **`0.0470`** | **6/6** | 0.5154 | **0.5189** | 0.5103 | — |
+| 1d | **`RF_Raw`** | `0.0337` | `3.95` | `0.0314` | **`0.0581`** | **6/6** | **0.5172** | 0.5155 | 0.5111 | **0.6928** |
+| 1d | `Ridge_CS` | `0.0324` | `3.87` | `0.0331` | `0.0252` | 6/6 | 0.5116 | 0.5124 | 0.5084 | — |
+| 1d | `LGBM_Cls_CS` | `0.0319` | `3.84` | `0.0300` | `0.0511` | 6/6 | 0.5164 | 0.5167 | 0.4921 | **0.6920** |
+| 1d | `LGBM_Huber_CS` | `0.0307` | `3.67` | `0.0313` | `0.0238` | 6/6 | 0.5139 | 0.5167 | 0.5032 | — |
+| 1d | `XGB_Cls_CS` | `0.0303` | `3.63` | `0.0293` | `0.0408` | 6/6 | 0.5145 | 0.5146 | 0.4912 | 0.6921 |
+| 1d | `LogReg_CS` | `0.0298` | `3.59` | `0.0285` | `0.0430` | 5/6 | 0.5121 | 0.5167 | 0.4989 | 0.6930 |
+| 1d | `XGB_Cls_Raw` | `0.0296` | `3.65` | `0.0290` | `0.0352` | 6/6 | 0.5079 | 0.5118 | 0.5066 | 0.6935 |
+| 1d | `XGB_Cls_Base36` | `0.0277` | `3.43` | `0.0266` | `0.0394` | 6/6 | 0.5124 | 0.5122 | 0.5130 | 0.6929 |
+| 1d | `XGB_Huber_CS` | `0.0275` | `3.31` | `0.0256` | `0.0464` | 6/6 | 0.5113 | 0.5150 | 0.4924 | — |
+| 1d | `LogReg_Raw` | `0.0248` | `3.04` | `0.0237` | `0.0370` | 6/6 | 0.5046 | 0.5121 | 0.5040 | 0.6950 |
+| 1d | `Reversal2d` | `0.0183` | `2.13` | `0.0184` | `0.0177` | 5/6 | 0.5113 | 0.5093 | 0.5084 | — |
+| 1d | `Mom20d` | `−0.0134` | `−1.57` | `−0.0149` | `0.0018` | 1/6 | 0.4969 | 0.4983 | 0.5007 | — |
+| 1d | `Naive` | — | — | — | — | 0/6 | 0.5000 | 0.5000 | 0.5139 | — |
+| **5d** | **`RF_Raw`** | **`0.0307`** | `1.66` | `0.0274` | **`0.0661`** | **6/6** | 0.5157 | 0.5144 | 0.5326 | **0.6914** |
+| 5d | `XGB_Huber_CS` | `0.0280` | `1.55` | `0.0331` | `−0.0269` | 5/6 | 0.5109 | 0.5103 | 0.4775 | — |
+| 5d | `Ensemble_CS` | `0.0265` | `1.43` | `0.0316` | `−0.0268` | 5/6 | 0.5104 | 0.5078 | 0.5162 | — |
+| 5d | `XGB_Rank_CS` | `0.0259` | `1.46` | `0.0230` | **`0.0567`** | 5/6 | 0.5141 | **0.5149** | 0.5063 | — |
+| 5d | `LGBM_Huber_CS` | `0.0227` | `1.25` | `0.0285` | `−0.0388` | 4/6 | 0.5132 | 0.5043 | 0.4928 | — |
+| 5d | `XGB_Cls_Raw` | `0.0221` | `1.07` | `0.0195` | `0.0444` | 5/6 | **0.5228** | 0.5070 | **0.5400** | 0.6899 |
+| 5d | `XGB_Cls_Base36` | `0.0220` | `1.20` | `0.0218` | `0.0244` | 5/6 | 0.5122 | 0.5105 | 0.5394 | **0.6897** |
+| 5d | `Reversal2d` | `0.0214` | `1.10` | `0.0221` | `0.0141` | 6/6 | 0.5063 | 0.5052 | 0.5027 | — |
+| **10d** | **`RF_Raw`** | **`0.0260`** | `0.99` | `0.0267` | **`0.0187`** | 5/6 | 0.5181 | **0.5105** | 0.5534 | 0.6879 |
+| 10d | `Reversal2d` | `0.0197` | `0.74` | `0.0210` | `0.0052` | 6/6 | 0.5054 | 0.5010 | 0.5029 | — |
+| 10d | `XGB_Cls_Base36` | `0.0160` | `0.63` | `0.0247` | `−0.0699` | 3/6 | 0.5053 | 0.5060 | 0.5555 | **0.6874** |
+| 10d | `XGB_Cls_Raw` | `−0.0096` | `−0.30` | `−0.0090` | `−0.0139` | 3/6 | 0.5069 | 0.4984 | 0.5583 | 0.6875 |
+| **20d** | **`XGB_Huber_CS`** | **`0.0525`** | `1.47` | **`0.0627`** | `−0.0710` | 5/6 | 0.5077 | 0.5124 | 0.4623 | — |
+| 20d | `XGB_Cls_Base36` | `0.0493` | `1.34` | `0.0536` | `0.0013` | **6/6** | **0.5409** | **0.5302** | 0.5809 | **0.6781** |
+| 20d | **`RF_Raw`** | `0.0417` | `1.22` | `0.0417` | **`0.0419`** | **6/6** | 0.5170 | 0.5115 | **0.5820** | 0.6817 |
+| 20d | **`XGB_Rank_CS`** | `0.0357` | `1.04` | `0.0352` | **`0.0418`** | **6/6** | 0.5018 | 0.5144 | 0.4940 | — |
+| 20d | `LGBM_Huber_CS` | `0.0348` | `0.98` | `0.0383` | `−0.0073` | 5/6 | 0.4951 | 0.5166 | 0.5257 | — |
+| 20d | `Mom20d` | `−0.0211` | `−0.58` | `−0.0311` | **`0.1007`** | 2/6 | 0.4999 | 0.4912 | 0.5135 | — |
+
+*(Complete 60-row table in `artifacts/upgraded_models/upgraded_tabular_models_artifacts/model_summary.csv`.)*
+
+### D. Turnover-Controlled Post-Cost Backtest (`src/strategy_optimizer.py`, `artifacts/upgraded_models/strategy_grid.csv`)
+
+- **EW Buy-and-Hold** (`2020–2025 H1`): `18.29%` CAGR | Sharpe `0.97` | Max DD `−37.60%` (`2020–24`: `18.30%`, `2025 H1`: `18.19%`)
+- **EW B&H + Vol-Targeting** (`0%` cash): `16.52%` CAGR | Sharpe `1.13` | Max DD `−23.52%` (`6%` cash: `17.09%`, Sharpe `1.16`, Max DD `−23.40%`)
+
+**Pure ML Stock Selection (`13 bps` zero-brokerage delivery RT, `0%` cash yield, no vol-targeting):**
+
+| Horizon | Model | Rule | Net CAGR | Sharpe | Max DD | Turn/yr | Ann Alpha | `alpha_t` | 2020–24 | **2025 H1** |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **10d** | **`RF_Raw`** | `Top5_Tranche_20d` | **`22.29%`** | **1.10** | −39.59% | 15.0× | **+3.76%** | +1.54 | 21.63% | **29.84%** |
+| **20d** | **`RF_Raw`** | `Top5_Tranche_20d` | **`22.13%`** | **1.08** | −38.45% | 15.6× | **+3.82%** | +1.54 | 21.93% | **24.64%** |
+| **20d** | `XGB_Cls_Base36` | `Top5_Tranche_20d` | `22.04%` | 1.04 | −39.47% | 14.4× | +3.90% | +1.40 | 22.73% | 13.90% |
+| **5d** | **`XGB_Rank_CS`** | `Top5_Tranche_20d` | `21.06%` | **1.08** | −38.47% | 16.5× | +2.72% | **+1.59** | 21.93% | 12.18% |
+| **10d** | `RF_Raw` | `CoreTilt_Tr20` | `19.44%` | 1.01 | −38.23% | **5.3×** | +1.26% | +1.58 | 19.67% | 16.92% |
+| **1d** | `Ensemble_CS` | `EW_Pos` | `8.17%` | 0.48 | −42.18% | 173.2× | −8.60% | −3.15 | 8.06% | 9.30% |
+
+**Combined ML + Vol-Targeting (`Top5_Tr20_VolTg`, `13 bps` RT, `6%` LIQUIDBEES cash yield):**
+- `XGB_Cls_Base36 (20d)`: **`21.04%` CAGR**, Sharpe **`1.32`**, Max DD **`−24.10%`**, `alpha_t = +0.54` (`25 bps / 0% cash`: `19.37%`, Sharpe `1.23`)
+- `RF_Raw (10d)`: **`20.51%` CAGR**, Sharpe **`1.32`**, Max DD **`−25.69%`**, `2025 H1 = 24.65%` (`25 bps / 0% cash`: `18.83%`, Sharpe `1.23`)
+- `RF_Raw (20d)`: **`20.66%` CAGR**, Sharpe **`1.31`**, Max DD **`−24.06%`**, `2025 H1 = 20.87%` (`25 bps / 0% cash`: `18.94%`, Sharpe `1.22`)
+- `XGB_Rank_CS (5d)`: **`19.68%` CAGR**, Sharpe **`1.30`**, Max DD **`−23.72%`** (`25 bps / 0% cash`: `17.91%`, Sharpe `1.20`)
+
+**Market-Neutral L/S (`LS_Top5Bot5_Tr20`, futures proxy `10 bps` RT):**
+- Top models: `XGB_Cls_Base36 (20d)` `3.73%` CAGR (Sharpe `0.75`, DD `−8.65%`), `RF_Raw (10d)` `3.67%` (Sharpe `0.68`, DD `−6.56%`, `2025 H1 = 7.56%`), `XGB_Rank_CS (5d)` `2.59%` (Sharpe `0.67`, DD `−4.28%`).
+
+### E. Honest Statistical Assessment
+- Fixing features, purging, and early stopping produced genuine gains in calibration (`log_loss < 0.6931`) and 1d cross-sectional ranking (`IC = +0.0365, t = +4.54`, 6/6 splits positive).
+- Staggered 20-day tranches reduced turnover from `~173×/yr` to `~15×/yr`, turning losing daily rebalancing into `19–22%+` net CAGR.
+- Roughly half the Sharpe lift (`0.97 → 1.13`) comes from vol-targeting alone and half (`1.13 → 1.32`, plus `+3.8 pp` extra CAGR) from ML stock selection.
+- Excess alpha `t`-stats vs Buy-and-Hold remain **`+1.54` to `+1.59`** (below `t = 2.0`), and screening `938` grid combinations introduces multiple-testing risk — validate selected models further once Notebook 04 completes and on future unseen data.
+
+---
 
 ## Key Insights
 
