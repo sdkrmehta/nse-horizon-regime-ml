@@ -1,0 +1,54 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.conda/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# Environment variables & credentials
+.env
+.env.*
+kaggle.json
+*.pem
+*.key
+
+# Large archives & Kaggle packaging bundles
+*.zip
+*.tar.gz
+*.7z
+data/configs/
+
+# Trained model binaries & training logs
+*.pkl
+*.joblib
+*.h5
+*.keras
+*.pt
+*.pth
+*.onnx
+*.cbm
+*.log
+catboost_info/
+*.tmp
+
+# Optional: uncomment if you do not want to commit large prediction CSVs
+# artifacts/**/predictions_all_splits.csv
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
