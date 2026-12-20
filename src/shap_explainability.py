@@ -42,13 +42,34 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 RANDOM_SEED  = 42
 TRADING_DAYS = 252
+EMBARGO_DAYS = 5
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-def get_purge_cutoff(all_dates, test_start, horizon):
-    ts_np  = np.datetime64(pd.Timestamp(test_start), "ns")
-    idx    = np.searchsorted(all_dates, ts_np, side="left")
-    return pd.Timestamp(all_dates[max(idx - horizon, 0)])
+def get_purge_embargo_cutoff(all_dates_unique, test_start, horizon, embargo_days=EMBARGO_DAYS):
+    """
+    Strictly purge `horizon + 1` trading days before test_start so no training
+    target uses Close[test_start], then pull back an additional `embargo_days`.
+    """
+    ts_np = np.datetime64(pd.Timestamp(test_start), "ns")
+    idx = np.searchsorted(all_dates_unique, ts_np, side="left")
+    purge_idx = max(idx - horizon - 1, 0)
+    embargo_idx = max(purge_idx - embargo_days, 0)
+    return pd.Timestamp(all_dates_unique[purge_idx]), pd.Timestamp(all_dates_unique[embargo_idx])
+
+
+def get_internal_val_split(df_train, horizon, val_frac=0.10, embargo_days=EMBARGO_DAYS):
+    """
+    Chronological internal train/val split with horizon purge + embargo
+    so XGBoost early stopping never touches test data or overlapping labels.
+    """
+    uniq_dates = np.sort(df_train["Date"].unique())
+    n_val_dates = max(int(len(uniq_dates) * val_frac), 20)
+    val_start = pd.Timestamp(uniq_dates[-n_val_dates])
+    _, inner_cutoff = get_purge_embargo_cutoff(uniq_dates, val_start, horizon, embargo_days)
+    inner_train = df_train[df_train["Date"] <= inner_cutoff]
+    inner_val = df_train[df_train["Date"] >= val_start]
+    return inner_train, inner_val
 
 
 def clean(X):
@@ -96,11 +117,13 @@ def main():
     horizons     = exp_cfg["horizons"]         # [1, 5]
     benchmark    = exp_cfg["data"]["benchmark"]  # ^NSEI
     xgb_raw      = mdl_cfg["xgboost"]
-    # Filter params sklearn/XGB can actually use
+    # Clean XGB params (keep eval_metric & early_stopping_rounds when supported)
+    early_stopping = xgb_raw.get("early_stopping_rounds", 30)
     xgb_params = {k: v for k, v in xgb_raw.items()
-                  if k not in ("use_label_encoder", "eval_metric")}
+                  if k not in ("use_label_encoder", "early_stopping_rounds")}
     xgb_params["random_state"] = RANDOM_SEED
     xgb_params["n_jobs"]       = -1
+    xgb_params["eval_metric"]  = xgb_raw.get("eval_metric", "logloss")
 
     # ── Load data ─────────────────────────────────────────────────────────
     logger.info("Loading features_targets.csv...")
@@ -109,7 +132,9 @@ def main():
         feature_cols = [l.strip() for l in f if l.strip()]
 
     df_stocks = df[df["Ticker"] != benchmark].copy().reset_index(drop=True)
+    # Deduplicated sorted unique trading dates (bug fix: avoids counting ticker rows as days)
     all_dates = np.sort(df_stocks["Date"].values.astype("datetime64[ns]"))
+    all_dates = np.unique(all_dates)
 
     logger.info("Stocks df: %s  Features: %d", df_stocks.shape, len(feature_cols))
 
@@ -134,12 +159,14 @@ def main():
             target_col = f"fwd_label_{horizon}d"
             logger.info("[%d/%d] %s  h=%dd", combo, total, label, horizon)
 
-            # Purge cutoff (no embargo needed — test data is never touched)
-            purge_cutoff = get_purge_cutoff(all_dates, test_start, horizon)
+            # Strict purge + embargo on unique trading dates
+            purge_cutoff, embargo_cutoff = get_purge_embargo_cutoff(
+                all_dates, test_start, horizon, EMBARGO_DAYS
+            )
 
             train_mask = (
                 (df_stocks["Date"] >= train_start) &
-                (df_stocks["Date"] <= purge_cutoff) &
+                (df_stocks["Date"] <= embargo_cutoff) &
                 df_stocks[target_col].notna()
             )
             test_mask = (
@@ -164,9 +191,20 @@ def main():
             X_train_sc  = scaler.fit_transform(X_train)
             X_test_sc   = scaler.transform(X_test)
 
-            # Re-train XGBoost with frozen hyperparams (same as Stage 6)
-            model = XGBClassifier(**xgb_params)
-            model.fit(X_train_sc, y_train, verbose=False)
+            # Chronological purged internal val split for early stopping
+            inner_tr, inner_va = get_internal_val_split(df_train, horizon)
+            X_itr_sc = scaler.transform(clean(inner_tr[feature_cols].values))
+            y_itr    = inner_tr[target_col].values
+            X_iva_sc = scaler.transform(clean(inner_va[feature_cols].values))
+            y_iva    = inner_va[target_col].values
+
+            # Re-train XGBoost with frozen hyperparams + early stopping
+            model = XGBClassifier(**xgb_params, early_stopping_rounds=early_stopping)
+            model.fit(
+                X_itr_sc, y_itr,
+                eval_set=[(X_iva_sc, y_iva)],
+                verbose=False,
+            )
 
             # SHAP — TreeExplainer on test data ONLY
             explainer   = shap.TreeExplainer(model)
