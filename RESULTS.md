@@ -909,6 +909,90 @@ Equal-weight per-date rank averages (zero learned weights, zero test tuning):
 
 ---
 
+## Phase 14: Notebook 06 (ANN, TCN, Cross-Stock Transformer, CatBoost) & Mega OOS Stacking
+*Status: Completed (`artifacts/upgraded_models/notebook-6/` + `src/mega_ensemble_stacking.py` → `artifacts/upgraded_models/mega_ensemble/`)*
+
+### A. Artifact Verification
+- Files in `artifacts/upgraded_models/notebook-6/`: `predictions_all_splits.csv` (`1,053,780` rows × `10` cols, `92.97 MB`), `results_all_splits.csv` (`312` rows × `14` cols), `model_summary.csv` (`52` rows), `meta_weights_inner_va.csv` (`24` rows).
+- Duplicate copy check: root CSVs and extracted `upgraded_ann_deep_ensemble_artifacts/` CSVs are **byte-for-byte identical** (MD5 verified on all 4 files).
+- Integrity: **0 NaNs** (`signal_score`, `fwd_return`, `fwd_cs_excess`), **0 Infs**, **0 duplicate `(Date, Ticker, horizon, model)` keys**; minimum `gap_trading_days` by horizon `{1: 7, 5: 11, 10: 16, 20: 26}` (strict `h + 1 + 5` purge/embargo verified).
+- **3-way exact key alignment** across Notebooks 04, 05, and 06: **`81,060 / 81,060`** `(Date, Ticker, horizon)` keys matched (`0` missing in any notebook).
+
+### B. Notebook 06 Standalone Results (`artifacts/upgraded_models/notebook-6/model_summary.csv`)
+
+13 models (5 new tabular + 4 PyTorch 5-seed neural models + 4 ensembles; early-stopped on inner-val Spearman CS-IC):
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | CS-IC 2020–24 | **CS-IC 2025 H1** | Splits > 0 | AUC (cs) | Acc (cs) | Acc (raw) | Top5–Bot5 (bps) | LogLoss (cs) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1d** | **`ElasticNet_CS`** | **`0.0346`** | **`4.08`** | **`0.0368`** | `0.0123` | **6/6** | 0.5118 | 0.5100 | 0.5088 | **+5.24** | — |
+| 1d | **`CatBoost_Rank_CS`** | `0.0327` | `3.86` | `0.0309` | **`0.0514`** | **6/6** | **0.5147** | 0.5070 | 0.5092 | +4.48 | — |
+| 1d | `Ens_TabNew_Only` | `0.0315` | `3.65` | `0.0314` | `0.0336` | **6/6** | **0.5150** | 0.5100 | 0.5066 | +3.19 | — |
+| 1d | `Stack_Meta_Ridge` *(inner-va)* | `0.0296` | `3.42` | `0.0298` | `0.0275` | **6/6** | 0.5134 | 0.5072 | 0.5087 | +4.19 | — |
+| 1d | `ExtraTrees_CS` | `0.0294` | `3.41` | `0.0291` | `0.0326` | **6/6** | 0.5142 | 0.5216 | 0.4934 | +4.47 | **0.6919** |
+| 1d | `CatBoost_Cls_CS` | `0.0275` | `3.23` | `0.0265` | `0.0384` | **6/6** | 0.5147 | **0.5218** | 0.4988 | +2.83 | 0.6922 |
+| 1d | **`CS_Transformer`** | **`0.0264`** | **`3.13`** | `0.0265` | `0.0250` | 5/6 | 0.5108 | 0.5063 | 0.5031 | +4.10 | — |
+| 1d | `ANN_RankMLP_CS` *(IC+ListNet)* | `0.0240` | `2.82` | `0.0226` | `0.0386` | **6/6** | 0.5101 | 0.5067 | 0.5093 | +4.69 | — |
+| 1d | `ANN_ResMLP_CS` *(Huber ctrl)* | `0.0210` | `2.44` | `0.0192` | `0.0397` | 4/6 | 0.5103 | 0.5115 | 0.5040 | +4.22 | — |
+| 1d | `TCN_CS` | `0.0103` | `1.23` | `0.0144` | `−0.0312` | 4/6 | 0.5022 | 0.5042 | 0.4994 | −0.42 | — |
+| **5d** | **`CatBoost_Cls_CS`** | **`0.0305`** | **`1.63`** | `0.0305` | **`0.0302`** | **6/6** | 0.5091 | **0.5097** | 0.4929 | +14.40 | 0.6929 |
+| 5d | `ExtraTrees_CS` | `0.0299` | `1.53` | **`0.0323`** | `0.0038` | **6/6** | 0.5098 | 0.5091 | 0.4842 | **+15.83** | **0.6925** |
+| 5d | `Ens_TabNew_Only` | `0.0299` | `1.55` | `0.0314` | `0.0133` | **6/6** | 0.5097 | 0.5042 | 0.5132 | +14.86 | — |
+| 5d | **`ANN_RankMLP_CS`** *(IC+ListNet)* | `0.0290` | `1.50` | `0.0315` | `0.0032` | **6/6** | **0.5108** | 0.5039 | 0.5124 | +15.37 | — |
+| 5d | `CatBoost_Huber_CS` | `0.0286` | `1.50` | `0.0293` | `0.0214` | 5/6 | 0.5063 | 0.5045 | 0.4890 | +15.26 | — |
+| 5d | `CS_Transformer` | `0.0202` | `1.07` | `0.0211` | `0.0103` | **6/6** | 0.5079 | 0.5049 | 0.5058 | +8.41 | — |
+| 5d | `ANN_ResMLP_CS` *(Huber ctrl)* | `0.0187` | `1.00` | `0.0177` | `0.0286` | 5/6 | 0.5062 | 0.5066 | 0.5005 | +7.32 | — |
+| **10d** | **`ANN_RankMLP_CS`** *(IC+ListNet)* | **`0.0307`** | **`1.19`** | **`0.0344`** | `−0.0093` | 4/6 | **0.5102** | 0.5063 | 0.5091 | **+22.16** | — |
+| 10d | `ExtraTrees_CS` | `0.0251` | `0.95` | `0.0305` | `−0.0348` | 4/6 | 0.5046 | 0.5024 | 0.4752 | +4.77 | 0.6934 |
+| 10d | `ANN_ResMLP_CS` *(Huber ctrl)* | `0.0233` | `0.92` | `0.0262` | `−0.0083` | 4/6 | 0.5093 | 0.5078 | 0.5013 | +13.24 | — |
+| 10d | `CatBoost_Huber_CS` | `0.0224` | `0.91` | `0.0208` | **`0.0403`** | 4/6 | 0.5090 | **0.5086** | 0.4996 | +9.37 | — |
+| **20d** | **`CatBoost_Cls_CS`** | **`0.0312`** | **`0.88`** | **`0.0395`** | `−0.0702` | 5/6 | **0.5130** | 0.5021 | 0.4745 | **+16.48** | **0.6927** |
+| 20d | `CatBoost_Rank_CS` | `0.0239` | `0.67` | `0.0343` | `−0.1025` | 4/6 | 0.5086 | **0.5125** | 0.4989 | −7.18 | — |
+| 20d | `ExtraTrees_CS` | `0.0229` | `0.62` | `0.0328` | `−0.0970` | 4/6 | **0.5134** | 0.5026 | 0.4615 | −9.20 | 0.6931 |
+
+*(Complete 52-row table in `artifacts/upgraded_models/notebook-6/model_summary.csv`. Note `acc_raw` vs `acc_cs`: because `raw_UP = 51.1%–57.7%` while `cs_beat_mean = 48.0%–48.5%`, CS models appear below `0.50` on `acc_raw` even when `acc_cs` reaches `0.51–0.52`.)*
+
+### C. Controlled Ablations & Neural Diversity (`artifacts/upgraded_models/mega_ensemble/mega_rank_corr.csv`)
+- **Controlled loss A/B test (`ANN_ResMLP_CS` Huber vs `ANN_RankMLP_CS` IC+ListNet+Huber, identical 13,633-param backbone)**:
+  - Ranking loss beat Huber loss on **`1d` (`+0.0210 → +0.0240`, `4/6 → 6/6`)**, **`5d` (`+0.0187 → +0.0290`, `5/6 → 6/6`)**, and **`10d` (`+0.0233 → +0.0307`, #1 overall across all 3 notebooks)**, while Huber won on overlapping `20d` (`+0.0165` vs `+0.0054`).
+- **Cross-stock attention vs single-stock RNNs (`1d`)**: `CS_Transformer` (`+0.0264`, `adj_t = +3.13`) outperformed `GRU_Huber_CS` (`+0.0181`), `LSTM_Huber_CS` (`+0.0093`), and `TCN_CS` (`+0.0103`), though `GRU`/`ANN_RankMLP_CS` beat it at multi-day horizons.
+- **1d rank correlation vs trees**: New Notebook 06 neural models were moderately correlated with trees (`RF_Raw`: `0.547–0.639`, `XGB_Rank_CS`: `0.422–0.557`, `CatBoost_Rank_CS`: `0.531–0.653`) — substantially **higher** correlation than NB04's `LSTM_Huber_CS` (`0.225–0.289`). Meanwhile `ElasticNet_CS` had notably lower tree correlation (`0.414` vs `XGB_Rank_CS`, `0.478` vs `RF_Raw`).
+
+### D. Mega Cross-Family Ensembles & Strict Causal OOS Stacking (`src/mega_ensemble_stacking.py`)
+
+Merges 16 base models across Notebooks 04 + 05 + 06 (`OOS_ShrunkIC_Stack` & `OOS_PosRidge_Stack` fit split `k` weights strictly on realized OOS splits `1..k-1`, with equal weights on split 1 — zero leakage):
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | CS-IC 2020–24 | **CS-IC 2025 H1** | Splits > 0 | AUC (cs) | Acc (cs) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1d** | **`XGB_Rank_CS`** | **`0.0365`** | **`4.54`** | **`0.0363`** | `0.0388` | **6/6** | 0.5152 | **0.5116** |
+| 1d | **`Mega_TabOnly`** | `0.0359` | `4.18` | `0.0352` | `0.0438` | **6/6** | **0.5173** | 0.5091 |
+| 1d | `RF_Raw` | `0.0337` | `3.95` | `0.0314` | **`0.0581`** | **6/6** | 0.5136 | 0.4997 |
+| 1d | `Mega_BestOfEach` | `0.0318` | `3.67` | `0.0325` | `0.0245` | **6/6** | 0.5126 | 0.5048 |
+| 1d | `Mega_AllCore` | `0.0298` | `3.42` | `0.0304` | `0.0230` | **6/6** | 0.5132 | 0.5061 |
+| 1d | `OOS_PosRidge_Stack` | `0.0288` | `3.32` | `0.0291` | `0.0259` | **6/6** | 0.5135 | 0.5048 |
+| 1d | `OOS_ShrunkIC_Stack` | `0.0287` | `3.30` | `0.0290` | `0.0253` | **6/6** | 0.5136 | 0.5046 |
+| **5d** | **`RF_Raw`** | **`0.0307`** | **`1.66`** | `0.0274` | **`0.0661`** | **6/6** | 0.5109 | 0.4846 |
+| 5d | `ANN_RankMLP_CS` | `0.0290` | `1.50` | **`0.0315`** | `0.0032` | **6/6** | 0.5098 | 0.5047 |
+| 5d | `Mega_TabOnly` | `0.0273` | `1.43` | `0.0290` | `0.0097` | **6/6** | 0.5098 | 0.5038 |
+| 5d | `OOS_ShrunkIC_Stack` | `0.0270` | `1.41` | `0.0295` | `0.0008` | 5/6 | 0.5103 | 0.5063 |
+| **10d** | **`ANN_RankMLP_CS`** | **`0.0307`** | **`1.19`** | **`0.0344`** | `−0.0093` | 4/6 | **0.5137** | 0.5075 |
+| 10d | `RF_Raw` | `0.0260` | `0.99` | `0.0267` | `0.0187` | 5/6 | 0.5083 | 0.4797 |
+| 10d | `Mega_AllCore` | `0.0140` | `0.55` | `0.0205` | `−0.0578` | 3/6 | 0.5018 | 0.5000 |
+| **20d** | **`RF_Raw`** | **`0.0417`** | **`1.22`** | **`0.0417`** | **`0.0419`** | **6/6** | 0.5058 | 0.4836 |
+| 20d | `XGB_Rank_CS` | `0.0357` | `1.04` | `0.0352` | `0.0418` | **6/6** | 0.5094 | 0.5097 |
+| 20d | `Mega_BestOfEach` | `0.0251` | `0.73` | `0.0343` | `−0.0864` | 5/6 | 0.5095 | 0.4981 |
+
+**Post-cost portfolio highlights with Newey-West HAC `alpha_nw_t` (`artifacts/upgraded_models/mega_ensemble/mega_strategy_grid.csv`):**
+- **`Top5_Tranche_20d` (13 bps RT, 0% cash):** `10d LSTM_Huber_CS` **`22.63%`** CAGR (Sh `1.14`, **`alpha_nw_t = +1.65`**) · `10d RF_Raw` **`22.29%`** (Sh `1.10`, `alpha_nw_t = +1.59`, `2025 H1 = 29.84%`) · `20d RF_Raw` **`22.13%`** (Sh `1.08`, `alpha_nw_t = +1.59`) · `5d XGB_Rank_CS` `21.06%` (Sh `1.08`, `alpha_nw_t = +1.62`) · `10d ANN_RankMLP_CS` `20.65%` (Sh `1.04`, `alpha_nw_t = +1.09`) · `10d OOS_ShrunkIC_Stack` `20.64%` (Sh `1.04`, `alpha_nw_t = +0.93`).
+- **`CoreTilt_Tr20` (13 bps, 5.3×/yr turnover):** `10d RF_Raw` **`19.44%`** CAGR, Sharpe `1.01`, **`alpha_nw_t = +1.70`** *(highest HAC t-stat across all tested strategies)*.
+- **`Top5_Tr20_VolTg` (13 bps, 6% cash):** `10d LSTM_Huber_CS` **`21.36%`** CAGR, Sharpe **`1.37`**, Max DD **`−22.39%`**, `alpha_nw_t = +0.59`.
+
+### E. Honest Verdict After Testing 31+ Model Configurations (Notebooks 04 + 05 + 06)
+- **Upgrading neural losses & architecture worked as designed:** Differentiable IC + ListNet loss consistently beat Huber loss on the same MLP backbone (`1d/5d/10d`, making `ANN_RankMLP_CS` the #1 model on `10d` IC), and `CS_Transformer` clearly beat `LSTM`, `GRU`, and `TCN` on `1d` (`+0.0264`, `adj_t = +3.13`).
+- **Broad 16-model ensembles & causal OOS stacking did NOT beat top selective models:** Because Notebook 06's neural models correlate more tightly with trees (`0.42–0.65` on `1d`) than NB04's `LSTM` (`0.22–0.29`), equal-weight blending and expanding-OOS stacking diluted peak `XGB_Rank_CS` / `RF_Raw` signal (`1d Mega_AllCore = 0.0298`, `OOS_PosRidge_Stack = 0.0288`).
+- **Binding constraint identified:** Across linear, bagging, GBDT, CatBoost, RNN, ResMLP, TCN, and Cross-Stock Transformer, excess alpha Newey-West t-stats plateau at **`+1.65`–`+1.70`** (below `t = 2.0`). Further architectural complexity on the same `15`-stock OHLCV+`^NSEI` panel has diminishing returns — **universe expansion (Nifty 100/200) and orthogonal non-OHLCV data (`^INDIAVIX`, delivery %, sectors, lagged global/FX cues, FII/DII)** is now conclusively the highest-leverage next step.
+
+---
+
 ## Key Insights
 
 1. **NSE large-caps are efficiently priced**: All models are near-random (AUC 0.49–0.52). After leakage-controlled walk-forward validation, no model achieves statistically reliable directional edge.

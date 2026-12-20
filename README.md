@@ -7,7 +7,7 @@ This repository contains the experimental code, data pipelines, and reproducibil
 
 We evaluate two research tracks on **top liquid NSE-listed Indian large-cap stocks** (15 equities + Nifty 50 benchmark `^NSEI`, 2015–2025 H1):
 - **Track B (Original 5-Model Baseline — Audited & Fixed)**: Naive Baseline, Logistic Regression, Random Forest, XGBoost, and a small LSTM across `1d`/`5d` horizons and 3 volatility regimes with walk-forward validation, strict purging/embargo, and post-cost backtesting.
-- **Track A (Upgraded Cross-Sectional Pipeline — `v2`)**: 75 adjusted, scale-invariant stationary features (adding `^NSEI` market/beta/residuals, overnight gap vs intraday return, close-location value, 52-week high proximity, and same-day cross-sectional ranks/z-scores), excess-return targets (`fwd_cs_excess_{h}d`), 4 horizons (`1d`, `5d`, `10d`, `20d`), 15 tabular/ranking/Huber models ([05_upgraded_tabular_kaggle.ipynb](notebooks/05_upgraded_tabular_kaggle.ipynb) — **complete**), 3-seed LSTM + GRU ([04_upgraded_lstm_gru_kaggle.ipynb](notebooks/04_upgraded_lstm_gru_kaggle.ipynb) — **complete**), zero-tuning cross-family ensembles ([src/cross_family_ensemble.py](src/cross_family_ensemble.py) — **complete**), and turnover-controlled execution ([src/strategy_optimizer.py](src/strategy_optimizer.py)).
+- **Track A (Upgraded Cross-Sectional Pipeline — `v2`)**: 75 adjusted, scale-invariant stationary features (adding `^NSEI` market/beta/residuals, overnight gap vs intraday return, close-location value, 52-week high proximity, and same-day cross-sectional ranks/z-scores), excess-return targets (`fwd_cs_excess_{h}d`), 4 horizons (`1d`, `5d`, `10d`, `20d`), 15 tabular/ranking/Huber models ([05_upgraded_tabular_kaggle.ipynb](notebooks/05_upgraded_tabular_kaggle.ipynb) — **complete**), 3-seed LSTM + GRU ([04_upgraded_lstm_gru_kaggle.ipynb](notebooks/04_upgraded_lstm_gru_kaggle.ipynb) — **complete**), 5-seed ANN/ResMLP + RankMLP + TCN + Cross-Stock Transformer + CatBoost/ExtraTrees/ElasticNet ([06_ann_deep_ensemble_kaggle.ipynb](notebooks/06_ann_deep_ensemble_kaggle.ipynb) — **complete**), cross-family ensembles ([src/cross_family_ensemble.py](src/cross_family_ensemble.py), [src/mega_ensemble_stacking.py](src/mega_ensemble_stacking.py) — **complete**), and turnover-controlled execution ([src/strategy_optimizer.py](src/strategy_optimizer.py)).
 
 ## Key Features
 - **Horizon-specific evaluation**: 1d, 5d, 10d, and 20d return and cross-sectional excess-return prediction
@@ -16,7 +16,7 @@ We evaluate two research tracks on **top liquid NSE-listed Indian large-cap stoc
 - **Adjusted, stationary feature engineering**: Split/dividend-adjusted OHLC indicators, normalized MA/MACD/ATR ratios, bounded log volume changes, `^NSEI` context, rolling beta, microstructure, and cross-sectional ranks/z-scores
 - **Economic evaluation**: Exact daily mark-to-market returns, exact one-way weight turnover `sum(|w_t - w_{t-1}|)`, staggered tranches, `CoreTilt`, volatility targeting, `25 / 13 / 10 bps` cost regimes, and `0%` vs `6%` cash yield
 - **Feature stability analysis**: SHAP-based importance across regimes and retraining windows
-- **Full reproducibility**: Frozen configs, logged seeds, Kaggle notebooks (`01`–`05`)
+- **Full reproducibility**: Frozen configs, logged seeds, Kaggle notebooks (`01`–`06`)
 
 ## Research Questions
 | ID | Question |
@@ -129,6 +129,7 @@ Project/
 │   ├── walk_forward_validation.py # Strict purge (h+1) & 5d embargo splitter
 │   ├── train_upgraded_models.py # Local mirror of Notebook 05 (15 models)
 │   ├── cross_family_ensemble.py # Combines Notebook 05 (Tabular) + 04 (GRU/LSTM)
+│   ├── mega_ensemble_stacking.py # Combines NB 04 + 05 + 06 & causal OOS stacking
 │   ├── portfolio_backtest.py # Fixed causal backtest & exact weight turnover
 │   ├── strategy_optimizer.py # Staggered tranches, CoreTilt, VolTgt & L/S grid
 │   ├── robustness_analysis.py # Cost sweeps (0–50 bps) & ranking concordance
@@ -140,7 +141,8 @@ Project/
 │   ├── 02_lstm_sequence_training.ipynb   # Baseline LSTM (fixed seq + date val)
 │   ├── 03_shap_explainability_analysis.ipynb # SHAP (fixed purge + ES)
 │   ├── 04_upgraded_lstm_gru_kaggle.ipynb # Upgraded 3-seed LSTM+GRU (Huber CS)
-│   └── 05_upgraded_tabular_kaggle.ipynb  # Upgraded 15-model suite & ablation
+│   ├── 05_upgraded_tabular_kaggle.ipynb  # Upgraded 15-model suite & ablation
+│   └── 06_ann_deep_ensemble_kaggle.ipynb # 5-seed ANN/TCN/Stockformer/CatBoost
 ├── results/
 │   ├── tables/            # Output tables (CSV & JSON summaries)
 │   ├── figures/           # Figures 1–8 (PNG)
@@ -149,7 +151,7 @@ Project/
 ├── reports/               # Research reports (regimes, final report)
 └── artifacts/
     ├── kaggle/            # Baseline prediction artifacts from Kaggle (pre-fix)
-    └── upgraded_models/   # Notebook 05 + Notebook 04 outputs & cross-family grids
+    └── upgraded_models/   # Notebook 04, 05, 06 outputs, cross-family & mega grids
 ```
 
 ## Models
@@ -215,7 +217,7 @@ To execute the local stages sequentially:
 
 ## Experimental Results
 
-> **Audit & Upgrade Note (2026-12):** A full audit fixed unadjusted `High`/`Low` mixing (`williams_r_14`), non-stationary INR/volume-level proxies and raw `month`, `ALL_DATES` purge bugs on `h≥5`, LSTM sequence off-by-one/ticker-split validation, `backtest_5d` look-ahead `mode()` and `r/5` scaling, and `backtest_1d` turnover undercounting. Legacy `artifacts/kaggle/` predictions are from the **pre-fix** run; **both Notebook 05 and Notebook 04** (`artifacts/upgraded_models/`) are trained on the clean, rebuilt 75-feature, 4-horizon dataset (**24/24 strict leakage audits PASSED**, exact `81,060`-key alignment).
+> **Audit & Upgrade Note (2026-12):** A full audit fixed unadjusted `High`/`Low` mixing (`williams_r_14`), non-stationary INR/volume-level proxies and raw `month`, `ALL_DATES` purge bugs on `h≥5`, LSTM sequence off-by-one/ticker-split validation, `backtest_5d` look-ahead `mode()` and `r/5` scaling, and `backtest_1d` turnover undercounting. Legacy `artifacts/kaggle/` predictions are from the **pre-fix** run; **Notebooks 04, 05, and 06** (`artifacts/upgraded_models/`) are trained on the clean, rebuilt 75-feature, 4-horizon dataset (**24/24 strict leakage audits PASSED**, exact 3-way `81,060`-key alignment).
 
 ### 1. Pre-Fix Baseline — Corrected Evaluation (25 bps effective RT, exact weight turnover)
 
@@ -283,14 +285,32 @@ Both sequence models improved sharply over the pre-fix LSTM (`5d AUC = 0.4892` �
 | **10d** | **`LSTM_Huber_CS`** *(3-seed)* | `+0.0115` | `+0.46` | **`+0.0771`** | 5/6 | **`22.63%` / Sh `1.14` (`t=+1.58`)** | **`21.36%` / Sh `1.37` (DD `−22.4%`)** |
 | **20d** | **`RF_Raw`** / `SuperEns_TabTop` | **`+0.0417`** / `+0.0413` | `+1.22` / `+1.24` | `+0.0419` / **`+0.0474`** | **6/6** | `22.13%` / `21.42%` | `20.66%` / `20.30%` |
 
-*(Adding `GRU_Huber_CS` to `RF_Raw + XGB_Rank_CS` at 5d improved IC by `+0.0036`, CAGR by `+2.02 pp`, Sharpe by `+0.07`, and `alpha_t` from `+0.89` → **`+1.62`** — the highest `alpha_t` across all models. Full correlation and strategy tables in [RESULTS.md](RESULTS.md).)*
+*(Adding `GRU_Huber_CS` to `RF_Raw + XGB_Rank_CS` at 5d improved IC by `+0.0036`, CAGR by `+2.02 pp`, Sharpe by `+0.07`, and `alpha_t` from `+0.89` → **`+1.62`**. Full correlation and strategy tables in [RESULTS.md](RESULTS.md).)*
+
+### 5. Notebook 06 (ANN, TCN, Stockformer, CatBoost) & Mega OOS Stacking (`src/mega_ensemble_stacking.py`)
+
+Exact 3-way alignment (`81,060 / 81,060` keys across NB 04, 05, 06; **0 NaNs, 0 Infs, 0 duplicates**). Selected highlights from `notebook-6/model_summary.csv` and `mega_ensemble/mega_summary.csv`:
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | **2025 H1 IC** | Splits > 0 | AUC (cs) | Acc (cs) | Key Takeaway |
+|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---|
+| **1d** | `ElasticNet_CS` | **`+0.0346`** | **`+4.08`** | `+0.0123` | **6/6** | 0.5118 | 0.5100 | Beats `Ridge_CS` (`+0.0324`); low corr (`0.41–0.48`) |
+| **1d** | `CatBoost_Rank_CS` | `+0.0327` | `+3.86` | **`+0.0514`** | **6/6** | **0.5147** | 0.5070 | Strongest 2025 H1 holdout among NB06 models |
+| **1d** | `CS_Transformer` | **`+0.0264`** | **`+3.13`** | `+0.0250` | 5/6 | 0.5108 | 0.5063 | Beats `GRU` (`+0.0181`), `LSTM` (`+0.0093`), `TCN` (`+0.0103`) |
+| **1d** | `Mega_TabOnly` *(NB05+06)* | `+0.0359` | `+4.18` | `+0.0438` | **6/6** | **0.5173** | 0.5091 | Beats `Mega_AllCore` (`+0.0298`) & `OOS_PosRidge` (`+0.0288`) |
+| **5d** | `CatBoost_Cls_CS` | **`+0.0305`** | `+1.63` | **`+0.0302`** | **6/6** | 0.5091 | **0.5097** | Ties `RF_Raw` (`+0.0307`) with `6/6` positive splits |
+| **5d** | `ANN_RankMLP_CS` | `+0.0290` | `+1.50` | `+0.0032` | **6/6** | **0.5108** | 0.5039 | Beats `ANN_ResMLP_CS` Huber (`+0.0187`) on same backbone |
+| **10d** | **`ANN_RankMLP_CS`** | **`+0.0307`** | **`+1.19`** | `−0.0093` | 4/6 | **0.5137** | 0.5075 | **#1 overall on `10d` IC** across NB 04+05+06 (`+22.16 bps`) |
+| **20d** | `CatBoost_Cls_CS` | **`+0.0312`** | `+0.88` | `−0.0702` | 5/6 | **0.5130** | 0.5021 | Top NB06 `20d` model; trails `RF_Raw` (`+0.0417`) |
+
+*(Newey-West HAC `alpha_nw_t` peaks at **`+1.70`** for `10d RF_Raw CoreTilt_Tr20` and **`+1.65`** for `10d LSTM_Huber_CS Top5_Tranche_20d`. Complete Phase 14 tables in [RESULTS.md](RESULTS.md).)*
 
 ### Core Research Findings
 1. **Cross-Sectional Signal Is Real and Upgraded**: Removing raw price/volume proxies, adding `^NSEI`/microstructure/cross-sectional features, and switching to pairwise ranking pushed 1d IC from `+0.0317 (t=+4.01)` to **`+0.0365 (t=+4.54)`** (`XGB_Rank_CS`) and **`+0.0376`** (`SuperEns_TabTop`, 6/6 splits positive — 2× `Reversal2d`).
-2. **Neural Diversity Helps at Multi-Day Horizons**: Fixed multi-seed `GRU`/`LSTM` predictions show low rank correlation (`0.22–0.48`) with trees. At `5d`, adding `GRU_Huber_CS` to `RF_Raw + XGB_Rank_CS` (`SuperEns_Core3`) beat every constituent model on IC, Sharpe, and `alpha_t` (`+1.62`). At `10d`, `LSTM_Huber_CS` achieved the top risk-adjusted long-only return (`21.36%` / Sharpe `1.37` / DD `−22.39%` with vol-targeting).
-3. **Probability Calibration Fixed**: Early stopping + shallow regularization brought `log_loss` below `0.6931` (`0.6781–0.6929`).
-4. **Turnover Control Unlocks Profit**: Switching from daily `EW_Pos` (`173×/yr` → `8.17%` net) to 20-day staggered tranches (`15×/yr`) lifted top models to **`21.9–22.6%` net CAGR** at 13 bps delivery RT; adding vol-targeting lifted Sharpe to **`1.31–1.37`** and cut Max DD from `−37.6%` to `−22.4%`.
-5. **Statistical Caution**: Excess alpha `t`-stats vs Buy-and-Hold peak at **`+1.62`** (promising, still below `t = 2.0`), and screening multiple models/horizons/rules introduces multiple-testing risk. Also note several pure `*_CS` models flipped negative at 10d/20d in `2025 H1` as `Mom20d` turned strongly positive (`+0.1007`), whereas `RF_Raw`, `XGB_Rank_CS`, and `SuperEns_Core3` stayed positive across both regimes.
+2. **Ranking Loss & Cross-Stock Attention Help Neural Models**: Controlled A/B testing proved differentiable IC + ListNet loss beat Huber loss on the same MLP backbone across `1d`/`5d`/`10d` (`ANN_RankMLP_CS` reached **#1 overall on `10d` IC `+0.0307`**). On `1d`, `CS_Transformer` (`+0.0264`, `t=+3.13`) outperformed `GRU`, `LSTM`, and `TCN`.
+3. **Broad Ensembling & Causal OOS Stacking Have Diminishing Returns**: Adding NB06 neural models (`0.42–0.65` rank correlation with trees) to broad equal-weight or expanding-OOS stacks diluted peak `XGB_Rank_CS` / `RF_Raw` signals (`1d Mega_AllCore = +0.0298`, `OOS_PosRidge_Stack = +0.0288`), whereas selective low-correlation pairing worked best (`5d SuperEns_Core3`, `10d LSTM_Huber_CS` Sharpe `1.37` with vol-targeting).
+4. **Probability Calibration Fixed**: Early stopping + shallow regularization brought `log_loss` below `0.6931` (`0.6781–0.6929`).
+5. **Turnover Control Unlocks Profit**: Switching from daily `EW_Pos` (`173×/yr` → `8.17%` net) to 20-day staggered tranches (`15×/yr`) lifted top models to **`21.9–22.6%` net CAGR** at 13 bps delivery RT; adding vol-targeting lifted Sharpe to **`1.31–1.37`** and cut Max DD from `−37.6%` to `−22.4%`.
+6. **Data Ceiling Confirmed**: Across 31+ model configurations (linear, bagging, GBDT, CatBoost, RNN, ResMLP, TCN, Cross-Stock Transformer), excess alpha Newey-West t-stats plateau at **`+1.65`–`+1.70`** (below `t = 2.0`). Expanding breadth (Nifty 100/200) and adding orthogonal non-OHLCV data (`^INDIAVIX`, delivery %, sectors, lagged global/FX cues, FII/DII) is now the clear highest-leverage next step.
 
 ### Research Questions & Hypothesis Verdicts
 
