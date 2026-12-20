@@ -1,7 +1,7 @@
 # Results & Insights Log
 
 > Comprehensive experimental results, validation audits, economic backtests, and feature explainability logs across all 11 research phases.  
-> **Status**: Phases 1–11 (Legacy Pre-Fix Baseline) + **Phase 12 (Audit Fixes, 75-Feature Upgrade & Notebook 05 Results Complete)** | Notebook 04 (LSTM+GRU) pending Kaggle run  
+> **Status**: Phases 1–11 (Legacy Pre-Fix Baseline) + **Phase 12 (Audit Fixes & Notebook 05 Complete)** + **Phase 13 (Notebook 04 LSTM/GRU & Cross-Family Ensemble Complete)**  
 > **Market**: National Stock Exchange of India (NSE) | **Universe**: 15 Top Large Caps + Nifty 50
 
 > [!IMPORTANT]
@@ -23,6 +23,7 @@
   - [Figures Gallery](#figures-generated-resultsfigures)
 - [Phase 11: Regression Metrics](#phase-11-regression-metrics)
 - [Phase 12: Audit Fixes, Upgraded 75-Feature Pipeline & Notebook 05 Results](#phase-12-audit-fixes-upgraded-75-feature-pipeline--notebook-05-results)
+- [Phase 13: Notebook 04 Neural Sequence Models & Cross-Family Ensemble](#phase-13-notebook-04-neural-sequence-models--cross-family-ensemble)
 - [Key Insights](#key-insights)
 - [Research Question Answers](#research-question-answers)
 - [Hypothesis Test Results](#hypothesis-test-results)
@@ -817,7 +818,94 @@ Re-running the fixed `src/portfolio_backtest.py` and `src/robustness_analysis.py
 - Fixing features, purging, and early stopping produced genuine gains in calibration (`log_loss < 0.6931`) and 1d cross-sectional ranking (`IC = +0.0365, t = +4.54`, 6/6 splits positive).
 - Staggered 20-day tranches reduced turnover from `~173×/yr` to `~15×/yr`, turning losing daily rebalancing into `19–22%+` net CAGR.
 - Roughly half the Sharpe lift (`0.97 → 1.13`) comes from vol-targeting alone and half (`1.13 → 1.32`, plus `+3.8 pp` extra CAGR) from ML stock selection.
-- Excess alpha `t`-stats vs Buy-and-Hold remain **`+1.54` to `+1.59`** (below `t = 2.0`), and screening `938` grid combinations introduces multiple-testing risk — validate selected models further once Notebook 04 completes and on future unseen data.
+- Excess alpha `t`-stats vs Buy-and-Hold remain **`+1.54` to `+1.59`** (below `t = 2.0`), and screening `938` grid combinations introduces multiple-testing risk — validate selected models further on future unseen data.
+
+---
+
+## Phase 13: Notebook 04 Neural Sequence Models & Cross-Family Ensemble
+*Status: Completed (`artifacts/upgraded_models/notebook-4/` + `src/cross_family_ensemble.py`)*
+
+### A. Artifact Verification
+- File: `artifacts/upgraded_models/notebook-4/predictions_all_splits (1).csv` (`243,180` rows, `20.54 MB`) + `results_all_splits (1).csv` (`72` rows).
+- Integrity: **0 NaNs**, **0 Infs**, **0 duplicate keys**; exact `(Date, Ticker, horizon)` alignment with Notebook 05 (**`81,060 / 81,060`** keys matched).
+- *Note*: Unweighted mean-of-6-splits IC in `results_all_splits (1).csv` (`GRU 5d: 0.0239`, `LSTM 10d: 0.0175`) differs slightly from pooled-over-all-days IC below (`GRU 5d: 0.0245`, `LSTM 10d: 0.0115`) because `split_6_final` (2025 H1) covers half a year.
+
+### B. Tabular vs Neural Prediction Diversity (Per-Date Cross-Sectional Rank Correlation)
+
+| Tabular Model | 1d GRU | 1d LSTM | 5d GRU | 5d LSTM | 10d GRU | 10d LSTM | 20d GRU | 20d LSTM |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Ensemble_CS` | 0.623 | 0.334 | 0.519 | 0.398 | 0.470 | 0.410 | 0.468 | 0.390 |
+| `RF_Raw` | 0.594 | **0.289** | 0.433 | 0.321 | 0.356 | **0.287** | 0.354 | **0.274** |
+| `Ridge_CS` | 0.579 | 0.493 | 0.469 | 0.367 | 0.428 | 0.359 | 0.363 | 0.291 |
+| `XGB_Rank_CS` | 0.476 | **0.225** | 0.401 | **0.291** | 0.415 | 0.362 | 0.408 | 0.338 |
+
+> Low rank correlations (`0.225–0.493` for LSTM, `0.354–0.594` for GRU) confirm genuine error diversity between sequence RNNs and tabular models.
+
+### C. Cross-Family Predictive Comparison (`artifacts/upgraded_models/cross_family_summary.csv`)
+
+Equal-weight per-date rank averages (zero learned weights, zero test tuning):
+- `SuperEns_TabTop`: `RF_Raw + XGB_Rank_CS` (pure tabular control)
+- `SuperEns_Core3`: `RF_Raw + XGB_Rank_CS + GRU_Huber_CS` (bagging + ranker + neural GRU)
+- `SuperEns_Tab_Seq`: `05 Ensemble_CS + 04 SeqBlend_CS` (50/50 blend)
+- `SuperEns_AllFam`: `Ridge_CS + RF_Raw + XGB_Rank_CS + LGBM_Cls_CS + GRU_Huber_CS + LSTM_Huber_CS`
+
+| Horizon | Model | CS-IC (All) | Adj t-stat | CS-IC 2020–24 | **CS-IC 2025 H1** | Splits > 0 | AUC (cs) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1d** | **`SuperEns_TabTop`** | **`0.0376`** | `4.51` | `0.0354` | **`0.0605`** | **6/6** | 0.5164 |
+| 1d | `XGB_Rank_CS` | `0.0365` | **`4.54`** | `0.0363` | `0.0388` | **6/6** | 0.5152 |
+| 1d | `Ensemble_CS` | `0.0355` | `4.22` | `0.0344` | `0.0470` | **6/6** | **0.5176** |
+| 1d | `SuperEns_Core3` | `0.0338` | `3.90` | `0.0330` | `0.0421` | **6/6** | 0.5137 |
+| 1d | `GRU_Huber_CS` | `0.0181` | `2.05` | `0.0190` | `0.0084` | **6/6** | 0.5031 |
+| 1d | `LSTM_Huber_CS` | `0.0093` | `1.11` | `0.0133` | `−0.0309` | 5/6 | 0.4986 |
+| **5d** | **`SuperEns_Core3`** | **`0.0358`** | **`1.94`** | **`0.0340`** | **`0.0542`** | 5/6 | **0.5142** |
+| 5d | `SuperEns_TabTop` | `0.0322` | `1.77` | `0.0288` | `0.0685` | 5/6 | 0.5120 |
+| 5d | `SuperEns_AllFam` | `0.0314` | `1.69` | `0.0327` | `0.0172` | 5/6 | 0.5105 |
+| 5d | `RF_Raw` | `0.0307` | `1.66` | `0.0274` | `0.0661` | **6/6** | 0.5109 |
+| 5d | `GRU_Huber_CS` | `0.0245` | `1.36` | `0.0250` | `0.0195` | 4/6 | 0.5107 |
+| 5d | `LSTM_Huber_CS` | `0.0101` | `0.57` | `0.0112` | `−0.0023` | 3/6 | 0.5027 |
+| **10d** | **`RF_Raw`** | **`0.0260`** | **`0.99`** | `0.0267` | `0.0187` | 5/6 | **0.5083** |
+| 10d | `SuperEns_TabTop` | `0.0209` | `0.82` | `0.0259` | `−0.0350` | 4/6 | 0.5034 |
+| 10d | `SuperEns_Core3` | `0.0177` | `0.71` | `0.0233` | `−0.0436` | 3/6 | 0.5030 |
+| 10d | `LSTM_Huber_CS` | `0.0115` | `0.46` | `0.0056` | **`0.0771`** | 5/6 | 0.5027 |
+| 10d | `GRU_Huber_CS` | `0.0050` | `0.20` | `0.0069` | `−0.0156` | 4/6 | 0.4996 |
+| **20d** | **`RF_Raw`** | **`0.0417`** | `1.22` | `0.0417` | `0.0419` | **6/6** | 0.5058 |
+| 20d | `SuperEns_TabTop` | `0.0413` | **`1.24`** | `0.0407` | **`0.0474`** | **6/6** | **0.5165** |
+| 20d | `XGB_Rank_CS` | `0.0357` | `1.04` | `0.0352` | `0.0418` | **6/6** | 0.5094 |
+| 20d | `SuperEns_Core3` | `0.0334` | `0.99` | `0.0333` | `0.0341` | **6/6** | 0.5145 |
+| 20d | `GRU_Huber_CS` | `0.0162` | `0.45` | `0.0180` | `−0.0056` | 3/6 | 0.5073 |
+| 20d | `LSTM_Huber_CS` | `0.0128` | `0.36` | `0.0149` | `−0.0119` | 4/6 | 0.5016 |
+
+### D. Cross-Family Post-Cost Portfolio Highlights (`artifacts/upgraded_models/cross_family_strategy_grid.csv`)
+
+**Pure stock selection — `Top5_Tranche_20d` (`13 bps` RT, `0%` cash yield, no vol-targeting):**
+
+| Horizon | Model | Net CAGR | Sharpe | Max DD | Turn/yr | Ann Alpha | `alpha_t` | 2020–24 | **2025 H1** |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **10d** | **`LSTM_Huber_CS`** | **`22.63%`** | **`1.14`** | **−36.73%** | 16.2× | **+3.94%** | +1.58 | 23.24% | 16.01% |
+| **1d** | `LSTM_Huber_CS` | `22.30%` | `1.11` | **−35.77%** | 14.4× | +3.48% | +1.20 | 23.97% | 6.43% |
+| **5d** | **`SuperEns_Core3`** | `21.87%` | `1.10` | −38.32% | 16.1× | +3.44% | **`+1.62`** | 22.94% | 11.16% |
+| **10d** | **`RF_Raw`** | `22.29%` | `1.10` | −39.59% | 15.0× | +3.76% | +1.54 | 21.63% | **29.84%** |
+| **5d** | `XGB_Rank_CS` | `21.06%` | `1.08` | −38.47% | 16.5× | +2.72% | +1.59 | 21.93% | 12.18% |
+| **5d** | `SuperEns_TabTop` *(no GRU)* | `19.85%` | `1.03` | −39.21% | 16.3× | +1.71% | +0.89 | 20.19% | 16.24% |
+| **20d** | `SuperEns_TabTop` | `21.42%` | `1.05` | −38.20% | 15.9× | +3.23% | +1.28 | 21.41% | **21.49%** |
+
+**With vol-targeting — `Top5_Tr20_VolTg` (`13 bps` RT, `6%` cash yield):**
+- `10d LSTM_Huber_CS`: **`21.36%` CAGR**, Sharpe **`1.37`**, Max DD **`−22.39%`** *(vs EW B&H + VolTgt `17.09% / 1.16 / −23.40%`)*
+- `1d LSTM_Huber_CS`: `20.78%` CAGR, Sharpe `1.34`, Max DD `−22.80%`
+- `10d RF_Raw`: `20.51%` CAGR, Sharpe `1.32`, Max DD `−25.69%`, `2025 H1 = 24.65%`
+- `5d SuperEns_Core3`: `20.09%` CAGR, Sharpe `1.31`, Max DD `−24.29%`
+
+**Low-turnover core tilt — `CoreTilt_Tr20` (`13 bps` RT, `0%` cash):**
+- `1d LSTM_Huber_CS`: **`19.38%` CAGR**, Sharpe **`1.02`**, Max DD `−36.95%`, turnover **`5.0×/yr`**
+- `10d RF_Raw`: `19.44%` CAGR, Sharpe `1.01`, `alpha_t = +1.58`, turnover **`5.3×/yr`**
+
+**Market-neutral L/S — `LS_Top5Bot5_Tr20` (futures proxy, `10 bps` RT):**
+- `10d RF_Raw`: `3.67%` (Sharpe `0.68`, DD `−6.56%`), `5d XGB_Rank_CS`: `2.59%` (`0.67`), `5d SuperEns_Core3`: `2.96%` (`0.62`, DD `−6.40%`), `5d SeqBlend_CS`: `3.23%` (`0.60`).
+
+### E. Honest Verdict on Cross-Family Ensembling
+- **Where neural diversity genuinely worked (`5d`):** Adding `GRU_Huber_CS` to `RF_Raw + XGB_Rank_CS` (`SuperEns_Core3`) beat every individual member and the pure-tabular control (`IC +0.0322 → +0.0358`, `CAGR 19.85% → 21.87%`, `Sharpe 1.03 → 1.10`, `alpha_t +0.89 → +1.62`).
+- **Low-correlation equity bonus (`10d`):** Despite lower standalone IC (`+0.0115`), `LSTM_Huber_CS` had very low correlation with trees (`0.225–0.362`) and achieved the top risk-adjusted equity return (`21.36% / Sh 1.37 / DD −22.39%` with vol-targeting).
+- **Still not proven past `t = 2.0`:** Best excess alpha `t`-stat vs Buy-and-Hold is **`+1.62`** over 5.5 years. Expanding the universe (Nifty 100/200) and adding orthogonal data (`^INDIAVIX`, delivery %, FII/DII, sectors, global cues) remains the highest-leverage next step.
 
 ---
 
