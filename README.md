@@ -45,13 +45,13 @@ python src/pipeline.py --step v2_figures        # Track A 300-DPI figures
 python src/pipeline.py --step train_upgraded_models  # Optional local NB05 retraining (15 models)
 ```
 
-### 3. Run the Turn-4 O2O / BY-FDR / `N_eff` revision, tables, figures, and manifest
+### 3. Run the final cash-flow O2O / Muhurat / 510-pool DSR revision, tables, figures, and manifest
 ```bash
-python scripts/run_revision_o2o_and_stats.py    # Primary O2O execution, BY-FDR, N_eff, DP drag, data funnel
-python scripts/generate_8p_figures.py           # Vector PDFs for strict 8-page manuscript
-python scripts/generate_8p_tables.py            # Auto-generated 8-page & supplementary LaTeX tables
+python scripts/run_final_o2o_audit.py           # Cash-flow O2O, Muhurat patch, C2C vs O2O IC, 510-O2O DSR, DP drag
+python src/v2_comprehensive_analysis.py         # Core v2 audit (now natively O2O for primary trading & routing)
+python scripts/generate_8p_figures.py           # Vector PDFs for strict <=8-page manuscript
+python scripts/generate_8p_tables.py            # Auto-generated main & supplementary LaTeX tables
 python scripts/build_provenance_manifest.py     # SHA-256 checksums, versions, seeds, branch & git HEAD
-python scripts/generate_paper_tables.py         # Extended legacy manuscript tables (tables/*.tex)
 ```
 
 > **Large Prediction CSV Note:** Full prediction archives (`artifacts/upgraded_models/**/predictions_all_splits*.csv`, 20–107 MB each) are gitignored due to GitHub file-size limits. A fresh clone can run the core unit tests and regenerate NB05 locally (`src/train_upgraded_models.py`), but reproducing `v2_comprehensive_analysis.py` across all 24 base models requires either running patched `NB04`/`NB06` on Kaggle GPU or obtaining the archived prediction CSVs matching the SHA-256 hashes in [results/tables/provenance_manifest.json](results/tables/provenance_manifest.json).
@@ -72,30 +72,32 @@ Source: [results/tables/v2_model_ensemble_inventory.csv](results/tables/v2_model
 - **23 bps RT (standardized statutory cost scenario):** Rounded conservatively from the Oct 2024 NSE equity-delivery statutory schedule (`22.25 bps`: `0.10%` STT on **both** buy and sell legs, `0.015%` buy stamp duty, `0.00297%` NSE exchange per leg, `0.0001%` SEBI, `0.0001%` IPFT, `18%` GST; ex-DP, ex-slippage).
 - **28 bps RT (primary effective cost scenario):** `23 bps` statutory scenario + `5 bps` assumed round-trip mid-to-fill slippage.
 - **Historical date-dependent circulars (`2020–2025 H1`):** Modeled separately in [results/tables/v2_cost_size_sensitivity.csv](results/tables/v2_cost_size_sensitivity.csv) using `NSE/FA/46730` (Jan 2021, `0.00345%`), `NSE/FA/56129` (Apr 2023, `0.00325%` + `₹10/cr` IPFT), `NSE/FA/61137` (Apr 2024, `0.00322%`), and `NSE/FA/64232` (Oct 2024, `0.00297%` flat true-to-label per `SEBI/HO/MRD/TPD-1/P/CIR/2024/92`). Post-July 2020 statutory RT spanned only `22.25–22.34 bps`.
-- **Zerodha CDSL DP charge:** Revised from `₹15.93` (`₹13.50 + GST`) to **`₹15.34`** (`₹13.00 + GST`; female primary holder `₹15.05`) per scrip sold per day effective Oct 1, 2024. Omitted from percentage-only primary backtests and quantified explicitly across `₹1L–₹1Cr` portfolios in `v2_o2o_cost_size_sensitivity.csv` (e.g., for `20d XGB_Cls_Base36 Top5Tr20` at `₹1L` O2O: `5,721` sell scrip-days, `99.8% < ₹2,000`, `₹90,816.34` DP paid, **`17.93 pp/yr` annualized `Σ(DP/NAV)`**, **`19.89 pp/yr` compounded CAGR drop** from `21.24% → 1.35%`; vs. `0.12 pp/yr` sum / `0.14 pp` ΔCAGR at `₹1Cr`).
+- **Zerodha CDSL DP charge:** Revised from `₹15.93` (`₹13.50 + GST`) to **`₹15.34`** (`₹13.00 + GST`; female primary holder `₹15.05`) per scrip sold per day effective Oct 1, 2024. Omitted from percentage-only primary backtests and quantified explicitly across `₹1L–₹1Cr` portfolios in `v3_o2o_cost_size_sensitivity.csv` (for `20d XGB_Cls_Base36 Top5Tr20` at `₹1L` cash-flow O2O: `5,721` sell scrip-days, `99.8% < ₹2,000`, `₹90,816.34` DP paid, **`17.94 pp/yr` annualized `Σ(DP/NAV)`**, **`19.90 pp/yr` compounded CAGR drop** from `21.23% → 1.33%`; `0.42%` w/ capped brok.; vs. `0.12 pp/yr` sum / `0.14 pp` ΔCAGR at `₹1Cr`).
 
-## Key Verified Results (Revision Branch `revision/8page-audit`)
+## Key Verified Results (Cash-Flow O2O Basis, Branch `revision/8page-audit`)
 
-- **Multiple-testing IC survival (`24 base × 4 horizons = 96` NW-HAC tests):** `34/96` nominal `p < 0.05`, **`20/96` BH-FDR `q < 0.05`** (**`18/24` at `1d`**, `0/24` at `5d`, `1/24` at `10d`, `1/24` at `20d`), **`15/96` dependence-robust BY-FDR `q < 0.05`** (**`15/24` at `1d`, `0/24` at `5d/10d/20d`**), `10/96` Bonferroni.
-- **Benchmark decomposition (`1,358` executable O2O sessions, 0 bps):** `Nifty 50 PR O2O` **`14.73%`** (C2C `14.79%`), `EW-15 PR O2O` **`16.94%`** (`+2.21 pp/yr` EW/selection/survivorship), `EW-15 TR O2O` **`18.40%`** (`+1.46 pp/yr` dividends; total **`+3.67 pp/yr`**). Note: Nifty 50 TRI is not publicly hosted on Yahoo Finance.
-- **Primary executable O2O trading (`AdjOpen[t+2]/AdjOpen[t+1] - 1`, `28 bps` RT, tie-fair, one-way turnover):** Daily `1d Ensemble_CS EW_Pos` loses **`−4.87%`** (C2C `−4.31%`, `86.1×/yr`, `α = −21.50%`, `NW t_7/t_20 = −7.27/−6.86`). Best 20d-tranched portfolios (`20d XGB_Cls_Base36 Top5Tr20`: **`21.18%`**, `NW t_7/t_20 = +1.32/+1.36`; `10d LSTM_Huber_CS Top5Tr20`: **`21.29%`**, `NW t_7/t_20 = +1.15/+1.30`) are statistically indistinguishable from `EW-15 TR O2O`.
-- **DSR & effective trial counts `N_eff` (selection-bias test, separate from power):** Eigenvalue participation ratio `N_eff = (tr R)² / tr(R²)` yields `N = 24 → 2.1` (`ρ̄ = 0.58`), `N = 96 → 2.8` (`ρ̄ = 0.48`), `N = 294 → 5.8` (`ρ̄ = 0.26`). Max O2O DSR (`20d XGB_Cls_Base36`) is **`0.371`** (`N = 24`), **`0.732`** (`N_eff = 2.8 → 3`), and **`<0.001`** across all `510` unique `28 bps` grid configs (`C2C ref., std = 0.725`). None approaches `0.95`.
-- **Statistical power (O2O, separate from DSR; ref `20d XGB_Cls_Base36 Top5Tr20`, `5.32` yrs, TE `4.59%`):** IID legacy MDE `5.58 pp/yr` (`18.4` yrs for `3 pp/yr` alpha); **Newey–West HAC (`L = 20`)**: MDE **`5.50 pp/yr` (`17.9` yrs)**; **Newey–West HAC (auto `L = 7`)**: `5.67 pp/yr` (`19.0` yrs); **Moving-Block Bootstrap (`b = 20, B = 2000`)**: MDE **`5.55 pp/yr` (`18.2` yrs)**, 95% CI `[−1.03, +6.54] pp/yr`.
+- **C2C vs. executable O2O predictive-target IC (`96` NW-HAC tests):**
+  - **C2C targets (ref.):** `34/96` nominal `p < 0.05`, **`20/96` BH-FDR** (`18/24` 1d, `0/24` 5d, `1/24` 10d, `1/24` 20d), **`15/96` BY-FDR** (`15/24` 1d, `0/24` beyond 1d).
+  - **Executable cash-flow O2O targets (`Open[t+1]→Open[t+1+h]` + separated dividends):** **`17/96` BH-FDR** (`15/24` 1d, `0/24` 5d, `1/24` 10d, `1/24` 20d) and **`5/96` BY-FDR / Bonferroni** (`CatBoost_Rank_CS‡`, `LGBM_Cls_CS`, `RF_Raw`, `LogReg_CS`, `ExtraTrees_CS‡`; all 1d, two pre-patch NB06). Linear models (`Ridge_CS`, `ElasticNet_CS‡`) drop out because they load heavily on the untradable overnight gap (`C[t]→O[t+1]` IC `+0.0732` / `+0.0639`).
+- **Benchmark decomposition & Nov. 14, 2020 Muhurat fix (`1,358` O2O sessions, 0 bps):** Cross-verified `2020-11-14` `^NSEI` bar (`O=12,823.35, H=12,828.70, L=12,749.45, C=12,780.25, Vol=null`) stored in `configs/nsei_muhurat_2020_11_14_patch.json`. `Nifty 50 PR O2O` **`14.73%`** patched (`14.30%` if 2 Muhurat transitions excluded as `NaN`; C2C `14.79%` patched vs `14.56%` excl.), `EW-15 PR O2O` **`16.94%`** (`+2.21 pp/yr`), `EW-15 TR O2O` **`18.40%`** (`+1.46 pp/yr` dividends; `218` events, total **`+3.67 pp/yr`**).
+- **Primary executable cash-flow O2O trading (`(O[t+2]+D[t+2])/O[t+1]-1`, `28 bps` RT, tie-fair):** Daily `1d Ensemble_CS EW_Pos` loses **`−4.87%`** (C2C `−4.31%`, `86.1×/yr`, `α = −21.50%`, `NW t_7/t_20 = −7.26/−6.86`). Best 20d-tranched portfolios (`20d XGB_Cls_Base36†`: **`21.17%`**, `t = +1.32/+1.36`; `10d LSTM_Huber_CS*`: **`21.28%`**, `t = +1.15/+1.30`) remain statistically indistinguishable from `EW-15 TR O2O`.
+- **Consistent O2O DSR & `N_eff` (zero C2C mixing; separate from power):** All **`510/510`** unique strategies across NB05, cross-family, and mega-ensemble grids recomputed strictly on cash-flow O2O (`IR SD = 0.654`, `N_eff = 4.27 → 4`, `ρ̄ = 0.352`). Max O2O DSR (`20d XGB_Cls_Base36`): **`0.371`** (`N = 24`, 96-pool), **`0.732`** (`96`-pool `N_eff = 2.76 → 3`), **`0.402`** (`510`-O2O `N_eff = 4`), and **`<0.001`** (`0.0005`, nominal `N = 510` O2O). C2C `510`-pool (`SD = 0.725`) kept solely as supplement sensitivity. None clears `0.95`.
+- **O2O statistical power (separate from DSR; ref `20d XGB_Cls_Base36 Top5Tr20`, `5.32` yrs, TE `4.59%`):** IID `5.58 pp/yr` (`18.4` yrs); **NW-HAC (`L = 20`)**: **`5.50 pp/yr` (`17.9` yrs)**; NW-auto (`L = 7`): `5.67 pp/yr` (`19.0` yrs); **MBB (`b = 20, B = 2000`)**: **`5.55 pp/yr` (`18.2` yrs)**, 95% CI `[−1.03, +6.54] pp/yr`.
 - **RQ verdicts:**
-  - **RQ1 (Regimes):** Not confirmed (`0/60` BH- and BY-FDR for both Cochran `Q` and MBB Wald; `2020 = 82.9%` High vs `2023 = 0.0%` High).
-  - **RQ2 (Horizon ranking):** Partial (all 24 `W = 0.4565, p = 0.009`; ML-only 22 `W = 0.3866, p = 0.052`; `1d` vs `10d` `ρ = 0.046`).
-  - **RQ3 (Regime routing):** Inconclusive (`post_hoc_6` max `NW t = +1.03`; `prespec_all_22_ml` loses at `10d`/`20d`).
-  - **RQ4 (Leakage):** Confirmed — random 5-fold matched-OOS `ΔAUC = +0.0952` (collapses `1d` CS-IC to `0.003–0.008`); **date-grouped 5-fold CV** `ΔAUC = +0.0656, ΔIC = +0.0530`; unpurged WF mean `ΔAUC = +0.0004–+0.0005` (concentrated in first `h` boundary sessions).
-  - **RQ5 (Predictive vs. trading edge):** Strongly confirmed (`15/24` 1d BY-FDR ICs vs `−4.87%` daily O2O net; zero DSR pass).
+  - **RQ1 (Regimes):** Not confirmed (`0/60` BH- and BY-FDR for Cochran `Q` and MBB Wald; `2020 = 82.9%` High vs `2023 = 0.0%` High).
+  - **RQ2 (Horizon ranking):** Partial (C2C all-24 `W = 0.4565, p = 0.009`; ML-22 `W = 0.3866, p = 0.052`; `1d` vs `10d` `ρ = 0.046`).
+  - **RQ3 (Regime routing, O2O):** Inconclusive (`post_hoc_6` max `NW t = +0.91`; `prespec_all_22_ml` loses at `10d: −0.33 pp` and `20d: −0.65 pp`).
+  - **RQ4 (Leakage):** Confirmed — random 5-fold matched-OOS `ΔAUC = +0.0952` (collapses `1d` CS-IC to `0.003–0.008`); **date-grouped 5-fold CV** `ΔAUC = +0.0656, ΔIC = +0.0530`; unpurged WF mean `ΔAUC = +0.0004–+0.0005`.
+  - **RQ5 (Predictive vs. trading edge):** Strongly confirmed (BY-FDR `15 → 5/24` on `1d` O2O; `−4.87%` daily O2O net; zero DSR pass on consistent O2O `510`-pool).
   - **RQ6 (SHAP & collapse):** Moderate once fixed at 150 trees (Raw `W = 0.7468–0.8385`, CS `W = 0.7244–0.8485`; fixed-tree `75 vs 35` ablation `0/8` BH-FDR).
 
 ## Repository Layout & Provenance Disclosures
-- `configs/` — Frozen experiment, model, and historical NSE cost YAML files
-- `src/` — Core Python pipeline (`data_loader`, `target_engineering`, `feature_engineering`, `regime_detection`, `walk_forward_validation`, `train_upgraded_models`, `cross_family_ensemble`, `mega_ensemble_stacking`, `ablation_xgb_fixed`, `rq4_leakage_ablation`, `shap_explainability`, `v2_comprehensive_analysis`, etc.)
-- `scripts/` — `run_revision_o2o_and_stats.py`, `generate_8p_figures.py`, `generate_8p_tables.py`, `build_provenance_manifest.py`, `generate_paper_tables.py`
-- `tests/` — Automated verification suite (`test_audit_suite.py`, **10/10 passing**) + `.github/workflows/ci.yml`
-- `results/tables/` — Audited CSV/JSON outputs (`v2_o2o_*`, `v2_ic_stats_by_fdr.csv`, `v2_dsr_pools_neff.json`, `v2_data_funnel_and_nsei_audit.json`) + `provenance_manifest.json` (`41/41` files; pre-revision snapshots preserved in `results/archive_pre_revision_20261226/`)
-- `my_rp/ieee_paper_final/` — Strict 8-page IEEE manuscript (**`research_paper_final.pdf`**, `paper_8p.tex`), accompanying **`supplementary.pdf`** (`supplementary.tex`), `references.bib`, auto-generated `tables_8p/*.tex` / `tables_supp/*.tex`, vector `figures_8p/*.pdf`, and correction report (`reports/final_8page_correction_report.md`)
+- `configs/` — Frozen experiment, model, historical NSE cost YAML files, and verified Nov. 14, 2020 Muhurat `^NSEI` patch JSON
+- `src/` — Core Python pipeline (`v2_comprehensive_analysis.py` now natively computes cash-flow O2O TR returns, Muhurat-patched benchmarks, O2O routing, O2O strategy audit, O2O power, and O2O cost sensitivity)
+- `scripts/` — `run_final_o2o_audit.py`, `run_revision_o2o_and_stats.py` (prior v2 snapshot), `generate_8p_figures.py`, `generate_8p_tables.py`, `build_provenance_manifest.py`, `generate_paper_tables.py`
+- `tests/` — Automated verification suite (`test_audit_suite.py`, **13/13 passing**) + `.github/workflows/ci.yml`
+- `results/tables/` — Audited `v3_*` & synchronized `v2_*` CSV/JSON outputs + `provenance_manifest.json` (pre-revision snapshots preserved in `results/archive_pre_revision_20261226/`)
+- `my_rp/ieee_paper_final/` — Strict ≤8-page IEEE manuscript (**`research_paper_final.pdf`, 7 pages**, `paper_8p.tex`), accompanying **`supplementary.pdf` (10 pages)** (`supplementary.tex`), `references.bib`, auto-generated `tables_8p/*.tex` / `tables_supp/*.tex`, vector `figures_8p/*.pdf`, and correction reports (`reports/final_v3_o2o_correction_report.md`)
 - **Important disclosures:** (1) The 15-stock universe applies surviving 2025 constituents retrospectively (survivorship bias). (2) `notebooks/04` (inner-train median imputation + `rv_med_tr`) and `notebooks/06` (`scipy.stats.rankdata` tie-fair Spearman) were patched in source during this revision; **archived Kaggle prediction CSVs under `artifacts/upgraded_models/notebook-4/` and `notebook-6/` predate those patches** and were not retrained locally. (3) Track B CSVs under `artifacts/kaggle/` are legacy unpurged outputs that patched `notebooks/01–03` cannot reproduce verbatim. (4) No untouched post-2025 H2 holdout exists yet.
 
 ## License

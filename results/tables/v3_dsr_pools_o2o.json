@@ -1,0 +1,61 @@
+{
+  "pool_24_1d_o2o": {
+    "label": "pool_24_1d_top5tr20_o2o",
+    "exec": "O2O cash-flow TR (28 bps, vs EW-15 TR O2O)",
+    "N_nominal": 24,
+    "N_eff_participation": 2.08,
+    "N_eff_rounded": 2,
+    "mean_pairwise_corr": 0.577,
+    "min_corr_eigenvalue": 0.059575,
+    "ir_std_ann": 0.295,
+    "E_max_IR_N24": 0.584,
+    "E_max_IR_Neff": 0.153,
+    "E_max_IR_Nnominal": 0.584
+  },
+  "pool_96_all_base_o2o": {
+    "label": "pool_96_all_base_top5tr20_o2o",
+    "exec": "O2O cash-flow TR (28 bps, vs EW-15 TR O2O)",
+    "N_nominal": 96,
+    "N_eff_participation": 2.76,
+    "N_eff_rounded": 3,
+    "mean_pairwise_corr": 0.485,
+    "min_corr_eigenvalue": 1.8e-05,
+    "ir_std_ann": 0.365,
+    "E_max_IR_N24": 0.723,
+    "E_max_IR_Neff": 0.311,
+    "E_max_IR_Nnominal": 0.919
+  },
+  "pool_294_nb05_o2o": {
+    "label": "pool_294_nb05_grid_o2o",
+    "exec": "O2O cash-flow TR (28 bps, vs EW-15 TR O2O)",
+    "N_nominal": 294,
+    "N_eff_participation": 6.06,
+    "N_eff_rounded": 6,
+    "mean_pairwise_corr": 0.251,
+    "min_corr_eigenvalue": -0.0,
+    "ir_std_ann": 0.772,
+    "E_max_IR_N24": 1.528,
+    "E_max_IR_Neff": 1.004,
+    "E_max_IR_Nnominal": 2.23
+  },
+  "pool_510_all_grids_o2o": {
+    "label": "pool_510_all_grids_o2o",
+    "exec": "O2O cash-flow TR (28 bps, vs EW-15 TR O2O)",
+    "N_nominal": 510,
+    "N_eff_participation": 4.27,
+    "N_eff_rounded": 4,
+    "mean_pairwise_corr": 0.352,
+    "min_corr_eigenvalue": -0.0,
+    "ir_std_ann": 0.654,
+    "E_max_IR_N24": 1.296,
+    "E_max_IR_Neff": 0.688,
+    "E_max_IR_Nnominal": 2.001
+  },
+  "c2c_510_sensitivity_ref_only": {
+    "exec": "C2C reference ONLY (never applied to O2O)",
+    "N_nominal": 510,
+    "ir_std_ann": 0.725,
+    "E_max_IR_N510": 2.218
+  },
+  "method_notes": "All primary DSR values evaluate daily O2O active returns (r_strat_O2O - r_EW15_TR_O2O) using identical execution timing, benchmark, daily frequency (annualized IR = daily_IR * sqrt(252)), daily skewness, and Pearson kurtosis (fisher=False). Effective trial counts use the eigenvalue participation ratio N_eff = (tr R)^2 / tr(R^2) on each pool's correlation matrix R."
+}

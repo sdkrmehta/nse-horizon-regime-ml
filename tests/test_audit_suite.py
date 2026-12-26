@@ -22,8 +22,10 @@ from feature_engineering import build_features
 from target_engineering import add_excess_targets, compute_forward_returns
 from v2_comprehensive_analysis import (
     bh_fdr,
+    compute_cashflow_o2o_returns,
     compute_historical_leg_rates,
     expected_max_sr,
+    load_nsei_with_muhurat_patch,
     moving_block_bootstrap_mean_se,
     newey_west_stats,
     psr,
@@ -335,4 +337,103 @@ def test_o2o_by_fdr_neff_and_data_funnel():
     ].iloc[0]
     assert xgb_1l["dp_cagr_diff_pp"] > xgb_1l["dp_drag_sum_pp_yr"]
     assert xgb_1l["sell_scrip_days_yr"] > 1000.0
+
+
+# ── 9. V3 Cash-Flow O2O Timing, Corporate Actions, Muhurat, 510 DSR & Paper Tables ──
+def test_cashflow_o2o_timing_and_corporate_actions():
+    """Verify (O[t+2]+D[t+2])/O[t+1]-1 separates ex-dividend cash flows from split-adj Opens."""
+    dates = pd.bdate_range("2024-01-01", periods=6)
+    # Stock pays ₹10 cash dividend on day 3 (close drops 100 -> 90; adj_ratio jumps 100/90)
+    df = pd.DataFrame({
+        "Date": dates,
+        "Ticker": ["DIV.NS"] * 6,
+        "Open": [100.0, 100.0, 91.0, 92.0, 93.0, 94.0],
+        "High": [101.0, 101.0, 92.0, 93.0, 94.0, 95.0],
+        "Low": [99.0, 99.0, 90.0, 91.0, 92.0, 93.0],
+        "Close": [100.0, 100.0, 90.0, 92.0, 93.0, 94.0],
+        "Adj Close": [90.0, 90.0, 90.0, 92.0, 93.0, 94.0],
+        "Volume": [1000.0] * 6,
+    })
+    r1_o2o_tr, r1_o2o_pr, r1_c2c_tr, _, div_df = compute_cashflow_o2o_returns(df)
+    # Day 2 (ex-date) implied dividend must be exactly ₹10.00
+    assert np.isclose(div_df.loc[dates[2], "DIV.NS"], 10.0, atol=1e-9)
+    # Signal at day 0 close -> enter Open[1]=100, exit Open[2]=91 + Div[2]=10 => +1.0% TR vs -9.0% PR
+    assert np.isclose(r1_o2o_tr.loc[dates[0], "DIV.NS"], (91.0 + 10.0) / 100.0 - 1.0, atol=1e-12)
+    assert np.isclose(r1_o2o_pr.loc[dates[0], "DIV.NS"], 91.0 / 100.0 - 1.0, atol=1e-12)
+    # Trailing two dates must be excluded (never 0.0-filled) for O2O (no t+2 open)
+    assert dates[-1] not in r1_o2o_tr.index or pd.isna(r1_o2o_tr.loc[dates[-1], "DIV.NS"])
+    assert dates[-2] not in r1_o2o_tr.index or pd.isna(r1_o2o_tr.loc[dates[-2], "DIV.NS"])
+    # Trailing one date must be excluded (never 0.0-filled) for C2C
+    assert dates[-1] not in r1_c2c_tr.index or pd.isna(r1_c2c_tr.loc[dates[-1], "DIV.NS"])
+
+    # Real data check: 0 downward adjustment anomalies & ITC 2020-07-06 implied div ≈ ₹10.15
+    raw_path = ROOT / "data/processed/all_stocks_ohlcv.csv"
+    if raw_path.is_file():
+        raw = pd.read_csv(raw_path, parse_dates=["Date"])
+        _, _, _, _, d_real = compute_cashflow_o2o_returns(raw)
+        assert np.isclose(d_real.loc[pd.Timestamp("2020-07-06"), "ITC.NS"], 10.15, atol=0.02)
+        assert (d_real.fillna(0.0).values >= -1e-12).all()
+
+
+def test_muhurat_2020_11_14_patch_and_no_silent_zero_fill():
+    patch_path = ROOT / "configs/nsei_muhurat_2020_11_14_patch.json"
+    assert patch_path.is_file()
+    pcfg = json.loads(patch_path.read_text(encoding="utf-8"))
+    assert pcfg["date"] == "2020-11-14"
+    assert pcfg["ohlc"]["Open"] == 12823.35
+    assert pcfg["ohlc"]["Close"] == 12780.25
+    assert pcfg["ohlc"]["Volume"] is None
+
+    raw_path = ROOT / "data/processed/all_stocks_ohlcv.csv"
+    if raw_path.is_file():
+        raw = pd.read_csv(raw_path, parse_dates=["Date"])
+        # Without patch: affected transitions MUST be NaN (never silent 0.0%)
+        b_o2o_unp, b_c2c_unp = load_nsei_with_muhurat_patch(raw, patch_path=None)
+        assert pd.isna(b_o2o_unp.loc[pd.Timestamp("2020-11-12")])
+        assert pd.isna(b_o2o_unp.loc[pd.Timestamp("2020-11-13")])
+        assert pd.isna(b_c2c_unp.loc[pd.Timestamp("2020-11-13")])
+        # With verified Muhurat patch: all OOS ^NSEI returns present & exact!
+        b_o2o_pat, b_c2c_pat = load_nsei_with_muhurat_patch(raw, patch_path=patch_path)
+        assert b_o2o_pat.loc["2020-01-01":"2025-06-25"].isna().sum() == 0
+        assert np.isclose(b_c2c_pat.loc[pd.Timestamp("2020-11-13")], 12780.25 / 12719.950195 - 1.0, atol=1e-6)
+
+
+def test_v3_o2o_510_dsr_pool_and_paper_table_consistency():
+    # Consistent 510/510 O2O pool & bounded N_eff
+    p510 = pd.read_csv(ROOT / "results/tables/v3_pool_510_o2o.csv")
+    assert len(p510) == 510
+    assert p510["ir_daily"].isna().sum() == 0
+
+    dp = json.loads((ROOT / "results/tables/v3_dsr_pools_o2o.json").read_text(encoding="utf-8"))
+    for key in ("pool_24_1d_o2o", "pool_96_all_base_o2o", "pool_294_nb05_o2o", "pool_510_all_grids_o2o"):
+        assert 1.0 <= dp[key]["N_eff_participation"] <= dp[key]["N_nominal"]
+        assert -1.0 <= dp[key]["mean_pairwise_corr"] <= 1.0
+    assert "c2c_510_sensitivity_ref_only" in dp
+
+    # Separate C2C vs O2O predictive target table
+    icx = pd.read_csv(ROOT / "results/tables/v3_c2c_vs_o2o_ic_96.csv")
+    assert len(icx) == 96
+    assert int(icx[icx["horizon"] == 1]["pass_bh_c2c"].sum()) == 18
+    assert int(icx[icx["horizon"] == 1]["pass_by_c2c"].sum()) == 15
+    assert int(icx[icx["horizon"] == 1]["pass_bh_o2o"].sum()) == 15
+    assert int(icx[icx["horizon"] == 1]["pass_by_o2o"].sum()) == 5
+
+    # Verify generated LaTeX paper tables match v3 saved CSV/JSON outputs verbatim
+    o2o = pd.read_csv(ROOT / "results/tables/v3_o2o_primary_audit.csv").set_index("strategy")
+    tab_p = (ROOT / "my_rp/ieee_paper_final/tables_8p/tab_m_o2o_portfolio.tex").read_text(encoding="utf-8")
+    assert f"{o2o.loc['BENCH_EW15_TR_O2O', 'cagr_pct']:.2f}\\%" in tab_p
+    assert f"{o2o.loc['BENCH_NSEI_PR_O2O_PATCHED', 'cagr_pct']:.2f}\\%" in tab_p
+    assert f"{o2o.loc['20d_XGB_Cls_Base36_Top5Tr20', 'cagr_pct']:.2f}\\%" in tab_p
+
+    pw = json.loads((ROOT / "results/tables/v3_o2o_power_analysis.json").read_text(encoding="utf-8"))
+    tab_pw = (ROOT / "my_rp/ieee_paper_final/tables_8p/tab_m_power.tex").read_text(encoding="utf-8")
+    assert f"{pw['by_method']['newey_west_L20']['mde_ann_alpha_80pct_pp']:.2f}" in tab_pw
+    assert f"{pw['by_method']['mbb_bl20']['mde_ann_alpha_80pct_pp']:.2f}" in tab_pw
+
+    # Verify key reproducibility files actually exist on disk
+    assert (ROOT / ".github/workflows/ci.yml").is_file()
+    assert (ROOT / "results/tables/provenance_manifest.json").is_file()
+    assert (ROOT / "my_rp/ieee_paper_final/supplementary.pdf").is_file()
+    assert (ROOT / "my_rp/ieee_paper_final/research_paper_final.pdf").is_file()
+
 

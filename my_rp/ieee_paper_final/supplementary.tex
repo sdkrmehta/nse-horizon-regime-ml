@@ -59,14 +59,14 @@ Chen \& Kawashima (2026) & 5 global, 16--24 & Xfm + LLM alpha & Strong stat desi
 \end{tabular}
 \end{table}
 
-\section{S2. Data Funnel, Missing \^{}NSEI Sessions, and Pipeline Architecture}
-Raw downloaded rows total 41,416 (38,835 across 15 NSE stocks $\times$ 2,589 trading sessions plus 2,581 \^{}NSEI rows). Table~S2 lists all eight missing \^{}NSEI sessions; only \texttt{2020-11-14} (Diwali Muhurat Saturday) lies inside the OOS evaluation window. \texttt{2015-01-01} is row 0 (training start); because the longest trailing feature window is 252 sessions (52-week high proximity), its backward fill never affects 2020--2025 OOS features.
+\section{S2. Data Funnel, Missing \^{}NSEI Sessions, Muhurat Patch, and Pipeline}
+Raw downloaded rows total 41,416 (38,835 across 15 NSE stocks $\times$ 2,589 trading sessions plus 2,581 Yahoo \^{}NSEI rows). Eight dates were absent from Yahoo \^{}NSEI; Table~S2 records all eight. Seven occur in training (only \texttt{2015-01-01} is row~0, backfilled for features with zero 2020--2025 OOS impact). The lone OOS omission (\texttt{2020-11-14}, Samvat 2077 Diwali Muhurat Saturday) is patched via \path{configs/nsei_muhurat_2020_11_14_patch.json} ($O{=}12{,}823.35$, $H{=}12{,}828.70$, $L{=}12{,}749.45$, $C{=}12{,}780.25$, Volume = null; cross-verified across Mint, Economic Times, Choice India, 5paisa, Anand Rathi, and Dhan). Excluding the two O2O transitions touching \texttt{2020-11-14} as \texttt{NaN} lowers \^{}NSEI O2O PR CAGR from 14.73\% (1,358d) to 14.30\% (1,356d); C2C PR drops 14.79\%$\to$14.56\%.
 
 \begin{table}[!ht]
 \centering
-\caption{Exact Eight Missing \^{}NSEI Sessions, Imputation Rule, and Evaluation Treatment}
+\caption{Missing Yahoo \^{}NSEI Sessions, Nov.\ 14, 2020 Muhurat Patch, and Benchmark Treatment}
 \small
-\input{tables_supp/tab_s_nsei_missing.tex}
+\resizebox{\textwidth}{!}{\input{tables_supp/tab_s_nsei_missing.tex}}
 \end{table}
 
 \begin{figure}[!ht]
@@ -84,10 +84,10 @@ Table~S3 records exact date-dependent statutory equity-delivery rates compiled f
 \resizebox{\textwidth}{!}{\input{tables/tab_costs.tex}}
 \end{table}
 
-\subsection{Year-by-Year DP Drag Check (\texttt{20d XGB\_Cls\_Base36 Top5Tr20}, INR 1 Lakh, O2O)}
-Over 1,340 trading days (5.32 yrs), the strategy emits 5,721 sell scrip-days (1,075.9/yr, 4.27/day; max one CDSL charge per scrip per day sold). Ticket sizes: p10 = INR~163, median = INR~934, mean = INR~736, 99.8\% $<$ INR~2,000, 66.3\% $<$ INR~1,000, 30.6\% $<$ INR~500. Total DP fees paid = INR~90,816.34 (avg.\ INR~15.87/event; INR~15.93 pre-Oct.\ 2024, INR~15.34 thereafter). Annualized $\sum(\mathrm{DP}/\mathrm{NAV})$ by calendar year: 2020 = 29.01\%, 2021 = 13.53\%, 2022 = 22.52\%, 2023 = 12.75\%, 2024 = 12.40\%, 2025 H1 = 5.14\% (total 95.35\% / 5.32 yrs = \textbf{17.93 pp/yr}). Terminal NAV: INR~107,369 with DP versus INR~278,470 without DP (CAGR 1.35\% vs.\ 21.24\%, exact gap \textbf{19.89 pp/yr}).
+\subsection{Year-by-Year DP Drag Check (\texttt{20d XGB\_Cls\_Base36 Top5Tr20}, INR 1 Lakh, Cash-Flow O2O)}
+Over 1,340 trading days (5.32 yrs), the strategy emits 5,721 sell scrip-days (1,075.9/yr, 4.27/day; max one CDSL charge per scrip per day sold). Ticket sizes: median = INR~934, mean = INR~736, 99.8\% $<$ INR~2,000, 30.6\% $<$ INR~500. Total DP fees paid = INR~90,816.34 (avg.\ INR~15.87/event; INR~15.93 pre-Oct.\ 2024, INR~15.34 thereafter). Annualized $\sum(\mathrm{DP}/\mathrm{NAV})$ totals \textbf{17.94 pp/yr}; compounded CAGR falls from 21.23\% (no-DP) to 1.33\% (with DP), exact gap \textbf{19.90 pp/yr} (0.42\% with 0.03\% cap INR~20 retail brokerage).
 
-\section{S4. DSR Trial Pools, Effective Trials (\texorpdfstring{$N_{\mathrm{eff}}$}{Neff}), Track B, and Full 96-Row IC Table}
+\section{S4. Consistent O2O DSR Pools (\texorpdfstring{$N_{\mathrm{eff}}$}{Neff}), Track B, O2O Routing, and Full 96-Row IC Transfer}
 
 \begin{table}[!ht]
 \centering
@@ -98,15 +98,22 @@ Over 1,340 trading days (5.32 yrs), the strategy emits 5,721 sell scrip-days (1,
 
 \begin{table}[!ht]
 \centering
-\caption{DSR Trial Pools and Correlation-Adjusted Effective Trial Counts ($N_{\mathrm{eff}} = (\mathrm{tr}\,R)^2/\mathrm{tr}(R^2)$)}
+\caption{Consistent O2O DSR Trial Pools and $N_{\mathrm{eff}} = (\mathrm{tr}\,R)^2/\mathrm{tr}(R^2)$ (C2C 510 Segregated as Sensitivity Only)}
 \small
-\input{tables_supp/tab_s_dsr_pools.tex}
+\resizebox{\textwidth}{!}{\input{tables_supp/tab_s_dsr_pools.tex}}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{Causal Regime-Conditional Routing Evaluated on Cash-Flow O2O Returns (2021--2025 H1, 28 bps RT)}
+\small
+\input{tables_supp/tab_s_routing_o2o.tex}
 \end{table}
 
 \clearpage
 \begingroup
-\fontsize{7.2}{8.4}\selectfont
-\setlength{\tabcolsep}{3.5pt}
+\fontsize{6.9}{8.0}\selectfont
+\setlength{\tabcolsep}{3.0pt}
 \input{tables_supp/tab_s_ic96.tex}
 \endgroup
 
@@ -130,7 +137,8 @@ Because the local Windows Python 3.14.7 CPU environment lacks \texttt{tensorflow
   \item Replace both archived CSVs atomically (do \emph{not} mix subsets), then run:
 \end{enumerate}
 \begin{verbatim}
-python scripts/run_revision_o2o_and_stats.py
+python scripts/run_final_o2o_audit.py
+python src/v2_comprehensive_analysis.py
 python scripts/generate_8p_figures.py
 python scripts/generate_8p_tables.py
 python scripts/build_provenance_manifest.py

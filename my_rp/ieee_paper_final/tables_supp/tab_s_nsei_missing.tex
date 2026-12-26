@@ -1,14 +1,14 @@
-\begin{tabular}{@{}lllc@{}}
+\begin{tabular}{@{}lllp{5.0cm}@{}}
 \toprule
-\textbf{Missing \^{}NSEI Date} & \textbf{Period} & \textbf{Feature Fill} & \textbf{In Raw Index Series?} \\
+\textbf{Date} & \textbf{Period} & \textbf{Yahoo Status} & \textbf{Benchmark / Feature Treatment} \\
 \midrule
-2015-01-01 & TRAIN & bfill\_from\_2015-01-02 & No (0.0\%) \\
-2015-04-15 & TRAIN & ffill & No (0.0\%) \\
-2016-01-01 & TRAIN & ffill & No (0.0\%) \\
-2016-08-12 & TRAIN & ffill & No (0.0\%) \\
-2018-01-01 & TRAIN & ffill & No (0.0\%) \\
-2019-01-01 & TRAIN & ffill & No (0.0\%) \\
-2019-10-27 & TRAIN & ffill & No (0.0\%) \\
-2020-11-14 & OOS & ffill & No (0.0\%) \\
+2015-01-01 & TRAIN & Missing (row 0) & Feat.\ bfill from 2015-01-02 (0 OOS impact); NaN in raw index series \\
+2015-04-15 & TRAIN & Missing & Feat.\ ffill; NaN in raw index series (no silent 0\% fill) \\
+2016-01-01 & TRAIN & Missing & Feat.\ ffill; NaN in raw index series (no silent 0\% fill) \\
+2016-08-12 & TRAIN & Missing & Feat.\ ffill; NaN in raw index series (no silent 0\% fill) \\
+2018-01-01 & TRAIN & Missing & Feat.\ ffill; NaN in raw index series (no silent 0\% fill) \\
+2019-01-01 & TRAIN & Missing & Feat.\ ffill; NaN in raw index series (no silent 0\% fill) \\
+2019-10-27 & TRAIN & Missing & Feat.\ ffill; NaN in raw index series (no silent 0\% fill) \\
+2020-11-14 & OOS & Missing (Muhurat) & Patched: O=12823.35, H=12828.70, L=12749.45, C=12780.25 (excl.-NaN sens.\ reported) \\
 \bottomrule
 \end{tabular}

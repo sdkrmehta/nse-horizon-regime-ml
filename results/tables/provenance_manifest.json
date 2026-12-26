@@ -1,8 +1,8 @@
 {
-  "schema_version": "1.1",
-  "generated_utc": "2026-12-26T16:23:56.750872+00:00",
+  "schema_version": "1.2",
+  "generated_utc": "2026-12-26T16:50:08.655236+00:00",
   "git_branch": "revision/8page-audit",
-  "git_head": "ac5a8a9790f9ac04a86c5f5d3a8ad3d1a30f6e45",
+  "git_head": "9183c26139a0d05e18741aa3e9c8b58676e53502",
   "python_version": "3.14.7",
   "platform": "Windows-11-10.0.26300-SP0",
   "random_seeds": {
@@ -156,20 +156,20 @@
     {
       "path": "results/tables/v2_strategy_audit.csv",
       "exists": true,
-      "size_bytes": 8717,
-      "sha256": "3d0c6033ec13edfaa5db5c51957ae5417ec596cd12e2a905ef39b342fa6d5fb2"
+      "size_bytes": 8932,
+      "sha256": "95596740af742eb7d6fce5c4b9aac2fecbc81a74439265365b0caf8287e9b51c"
     },
     {
       "path": "results/tables/v2_power_analysis.json",
       "exists": true,
-      "size_bytes": 2321,
-      "sha256": "d70a17a289258633a5bd1fd4703f6059e756ee84123e4308be29104fcb06ca8e"
+      "size_bytes": 2323,
+      "sha256": "d98db4fb36f430cbd09ae6681f242701a8bdf351d845edb23f72f3e3e24e7eaa"
     },
     {
       "path": "results/tables/v2_cost_size_sensitivity.csv",
       "exists": true,
-      "size_bytes": 63983,
-      "sha256": "3c6289ae8f11c3d85170fa6b70b18c1bcb5107e22baa491e7c8a97db746381ee"
+      "size_bytes": 64007,
+      "sha256": "d3c8f751c32ac7fa53d8870cb37260fff4b1ef0a01c67a382d3a442df9851de3"
     },
     {
       "path": "results/tables/v2_model_ensemble_inventory.csv",
@@ -186,8 +186,8 @@
     {
       "path": "results/tables/v2_regime_conditional_routing.csv",
       "exists": true,
-      "size_bytes": 1944,
-      "sha256": "0540a86a7ee2807ae6c13b6e7cae960493f608eb4809ff829d171faa4e2ab8fb"
+      "size_bytes": 2141,
+      "sha256": "66d7bf8e50b6a4066058ddf97aff63a7ae988434a1b7f6cacb77df67a3984545"
     },
     {
       "path": "results/tables/v2_horizon_ranking.csv",
@@ -246,8 +246,8 @@
     {
       "path": "results/tables/v2_audit_summary.json",
       "exists": true,
-      "size_bytes": 4073,
-      "sha256": "4c2a25eb040e9a2dd259cdd89706050a46813fcde6b3a0ff5df2e42ae021224d"
+      "size_bytes": 4076,
+      "sha256": "66d1d471cb5c8efd5ae0055b02cecfda37e732881c1482c289dc834d8180b018"
     },
     {
       "path": "results/tables/v2_o2o_primary_audit.csv",
@@ -290,6 +290,72 @@
       "exists": true,
       "size_bytes": 2164,
       "sha256": "08cfc975aa43a714a37ae89682d8ba4d5eb45edff2bfaa54e783bd978696a196"
+    },
+    {
+      "path": "configs/nsei_muhurat_2020_11_14_patch.json",
+      "exists": true,
+      "size_bytes": 1354,
+      "sha256": "62da6a3a3ceb9684a137378d6a4b485b927bc39b4b6aafc5f85664e6b9bbcc03"
+    },
+    {
+      "path": "results/tables/v3_data_funnel_muhurat_audit.json",
+      "exists": true,
+      "size_bytes": 1988,
+      "sha256": "fc6f3ba4616104c5392ebf73484212e9a58f6f2e0a968c0c4d3033367fa5769e"
+    },
+    {
+      "path": "results/tables/v3_c2c_vs_o2o_ic_96.csv",
+      "exists": true,
+      "size_bytes": 24512,
+      "sha256": "9bd6bae51d65ced7f6c415812fa850cf4b67f526da35314d193079656ee0ec21"
+    },
+    {
+      "path": "results/tables/v3_pool_510_o2o.csv",
+      "exists": true,
+      "size_bytes": 46705,
+      "sha256": "c4c6f665aa9532afe694acd485c0a728eac918a242f53ed9b2ef4fcd28a6ded3"
+    },
+    {
+      "path": "results/tables/v3_dsr_pools_o2o.json",
+      "exists": true,
+      "size_bytes": 2171,
+      "sha256": "78a25cd3a464dc9a1d2aa7f4cd32a1bd96f030278eb6395dd6607474997e8e41"
+    },
+    {
+      "path": "results/tables/v3_o2o_primary_audit.csv",
+      "exists": true,
+      "size_bytes": 2841,
+      "sha256": "a147d5ffdfe89cfb5667d1f95966e43f0d5b532340bfea7fb1e9c124a677c5da"
+    },
+    {
+      "path": "results/tables/v3_regime_routing_o2o.csv",
+      "exists": true,
+      "size_bytes": 651,
+      "sha256": "2b277e8d39dea430fa4e7097b2b1b88720d81e090764c781a26cd0de0c2cb6dc"
+    },
+    {
+      "path": "results/tables/v3_o2o_power_analysis.json",
+      "exists": true,
+      "size_bytes": 1336,
+      "sha256": "f330adf616839dd53d4aad32b025cc5643953161f7f61996d8b60d886e8b344d"
+    },
+    {
+      "path": "results/tables/v3_o2o_cost_size_sensitivity.csv",
+      "exists": true,
+      "size_bytes": 102085,
+      "sha256": "c26a5611be75870a260c0759b3d63d4578052ac9e3a94433de597fe547e759f1"
+    },
+    {
+      "path": "my_rp/ieee_paper_final/research_paper_final.pdf",
+      "exists": true,
+      "size_bytes": 658845,
+      "sha256": "b870d934e5c71f94a935c5fa5c48539a50b7e7ceb8d272c16d5fa34ac5c7de24"
+    },
+    {
+      "path": "my_rp/ieee_paper_final/supplementary.pdf",
+      "exists": true,
+      "size_bytes": 978603,
+      "sha256": "d1d908aca60b2af5ee01392434d5eb8ba31207e65090ceec9eca06ffdf199afe"
     }
   ]
 }

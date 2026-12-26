@@ -1,16 +1,16 @@
 {
-  "n_oos_days": 1359,
+  "n_oos_days": 1358,
   "n_oos_years": 5.39,
   "ref_strategy": "20d_XGB_Cls_Base36_Top5Tr20",
   "ref_strategy_n_days": 1340,
   "ref_strategy_n_years": 5.32,
-  "ref_strategy_ann_alpha_pp": 2.74,
-  "ref_strategy_te_ann_pct": 4.44,
+  "ref_strategy_ann_alpha_pp": 2.66,
+  "ref_strategy_te_ann_pct": 4.59,
   "ref_active_return_acf": {
-    "lag1": 0.0021,
-    "lag5": -0.0016,
-    "lag10": -0.0065,
-    "lag20": -0.0238
+    "lag1": -0.0306,
+    "lag5": 0.0172,
+    "lag10": -0.0018,
+    "lag20": -0.0099
   },
   "primary_method": "Newey-West HAC (L=20) & Moving-Block Bootstrap (bl=20, B=2000)",
   "nw_lag_auto": 7,
@@ -19,23 +19,23 @@
   "years_for_80pct_power_at_3pp_alpha": 17.9,
   "by_method": {
     "iid_legacy": {
-      "se_ann_alpha_pp": 1.93,
-      "mde_ann_alpha_80pct_pp": 5.4,
-      "years_for_80pct_power_at_3pp_alpha": 17.2
+      "se_ann_alpha_pp": 1.99,
+      "mde_ann_alpha_80pct_pp": 5.58,
+      "years_for_80pct_power_at_3pp_alpha": 18.4
     },
     "newey_west_auto": {
       "nw_lag": 7,
-      "se_ann_alpha_pp": 2.02,
+      "se_ann_alpha_pp": 2.03,
       "mde_ann_alpha_80pct_pp": 5.67,
       "years_for_80pct_power_at_3pp_alpha": 19.0,
-      "se_ratio_vs_iid": 1.05
+      "se_ratio_vs_iid": 1.017
     },
     "newey_west_L20": {
       "nw_lag": 20,
       "se_ann_alpha_pp": 1.96,
       "mde_ann_alpha_80pct_pp": 5.5,
       "years_for_80pct_power_at_3pp_alpha": 17.9,
-      "se_ratio_vs_iid": 1.019
+      "se_ratio_vs_iid": 0.987
     },
     "mbb_bl20": {
       "block_len": 20,
@@ -43,21 +43,21 @@
       "seed": 42,
       "se_ann_alpha_pp": 1.98,
       "ci95_ann_alpha_pp": [
-        -1.01,
-        6.71
+        -1.03,
+        6.54
       ],
       "mde_ann_alpha_80pct_pp": 5.55,
       "years_for_80pct_power_at_3pp_alpha": 18.2,
-      "se_ratio_vs_iid": 1.028
+      "se_ratio_vs_iid": 0.994
     },
     "mbb_bl40": {
       "block_len": 40,
       "n_boot": 2000,
       "seed": 43,
-      "se_ann_alpha_pp": 1.92,
-      "mde_ann_alpha_80pct_pp": 5.37,
-      "years_for_80pct_power_at_3pp_alpha": 17.1,
-      "se_ratio_vs_iid": 0.996
+      "se_ann_alpha_pp": 1.94,
+      "mde_ann_alpha_80pct_pp": 5.45,
+      "years_for_80pct_power_at_3pp_alpha": 17.5,
+      "se_ratio_vs_iid": 0.976
     }
   },
   "ic_mde_by_horizon": {

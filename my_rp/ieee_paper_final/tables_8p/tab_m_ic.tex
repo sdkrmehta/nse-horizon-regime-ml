@@ -1,18 +1,18 @@
 \begin{tabular}{@{}llrrrrrc@{}}
 \toprule
-\textbf{$h$} & \textbf{Model} & \textbf{IC} & \textbf{NW $t$} & \textbf{BH $q$} & \textbf{BY $q$} & \textbf{Cst} & \textbf{Sig} \\
+\textbf{$h$} & \textbf{Model} & \textbf{C2C} & \textbf{O2O} & \textbf{Gap} & \textbf{BY$_{\text{C2C}}$} & \textbf{BY$_{\text{O2O}}$} & \textbf{Sig} \\
 \midrule
-1d & ElasticNet\_CS & $+0.0346$ & $+4.01$ & 0.001 & 0.006 & 0 & B \\
-1d & LogReg\_CS & $+0.0339$ & $+4.25$ & $<$0.001 & 0.005 & 0 & B \\
-1d & RF\_Raw & $+0.0328$ & $+4.16$ & $<$0.001 & 0.005 & 0 & B \\
-1d & CatBoost\_Rank\_CS & $+0.0327$ & $+4.17$ & $<$0.001 & 0.005 & 0 & B \\
-1d & CS\_Transformer & $+0.0264$ & $+3.23$ & 0.008 & 0.043 & 0 & Y \\
-1d & LSTM\_Huber\_CS & $+0.0093$ & $+1.17$ & 0.407 & 1.000 & 0 & -- \\
+1d & CatBoost\_Rank\_CS$\ddagger$ & $+0.033$ & $+0.035$ & $+0.024$ & 0.005 & 0.007 & B \\
+1d & LGBM\_Cls\_CS & $+0.032$ & $+0.032$ & $+0.019$ & 0.006 & 0.023 & B \\
+1d & RF\_Raw & $+0.033$ & $+0.031$ & $+0.028$ & 0.005 & 0.023 & B \\
+1d & LogReg\_CS & $+0.034$ & $+0.030$ & $+0.017$ & 0.005 & 0.023 & B \\
+1d & ExtraTrees\_CS$\ddagger$ & $+0.029$ & $+0.029$ & $+0.026$ & 0.015 & 0.036 & B \\
 \midrule
-5d & RF\_Raw & $+0.0312$ & $+2.48$ & 0.057 & 0.294 & 0 & -- \\
-5d & ANN\_RankMLP\_CS & $+0.0290$ & $+2.20$ & 0.091 & 0.471 & 0 & -- \\
+1d & ElasticNet\_CS$\ddagger$ & $+0.035$ & $+0.025$ & $+0.064$ & 0.006 & 0.103 & F \\
+1d & Ridge\_CS & $+0.030$ & $+0.025$ & $+0.073$ & 0.015 & 0.085 & F \\
+1d & XGB\_Cls\_Base36$\dagger$ & $+0.029$ & $+0.016$ & $+0.018$ & 0.018 & 0.856 & -- \\
 \midrule
-10d & XGB\_Cls\_Base36 & $+0.0390$ & $+2.82$ & 0.026 & 0.133 & 51 & F \\
-20d & XGB\_Cls\_Base36 & $+0.0592$ & $+3.15$ & 0.010 & 0.051 & 8 & F \\
+10d & XGB\_Cls\_Base36$\dagger$ & $+0.039$ & $+0.037$ & $+0.007$ & 0.133 & 0.202 & F \\
+20d & XGB\_Cls\_Base36$\dagger$ & $+0.059$ & $+0.060$ & $-0.005$ & 0.051 & 0.082 & F \\
 \bottomrule
 \end{tabular}

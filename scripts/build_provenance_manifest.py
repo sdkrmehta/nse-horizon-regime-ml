@@ -88,10 +88,21 @@ def main() -> None:
         "results/tables/v2_regime_analysis_by_fdr.csv",
         "results/tables/v2_dsr_pools_neff.json",
         "results/tables/v2_data_funnel_and_nsei_audit.json",
+        "configs/nsei_muhurat_2020_11_14_patch.json",
+        "results/tables/v3_data_funnel_muhurat_audit.json",
+        "results/tables/v3_c2c_vs_o2o_ic_96.csv",
+        "results/tables/v3_pool_510_o2o.csv",
+        "results/tables/v3_dsr_pools_o2o.json",
+        "results/tables/v3_o2o_primary_audit.csv",
+        "results/tables/v3_regime_routing_o2o.csv",
+        "results/tables/v3_o2o_power_analysis.json",
+        "results/tables/v3_o2o_cost_size_sensitivity.csv",
+        "my_rp/ieee_paper_final/research_paper_final.pdf",
+        "my_rp/ieee_paper_final/supplementary.pdf",
     ]
 
     manifest = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "generated_utc": datetime.now(timezone.utc).isoformat(),
         "git_branch": git_branch,
         "git_head": git_head,

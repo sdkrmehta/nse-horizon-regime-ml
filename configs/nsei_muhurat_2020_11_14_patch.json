@@ -1,0 +1,24 @@
+{
+  "ticker": "^NSEI",
+  "date": "2020-11-14",
+  "session_type": "NSE Diwali Muhurat Trading (Samvat 2077, Saturday)",
+  "ohlc": {
+    "Open": 12823.35,
+    "High": 12828.70,
+    "Low": 12749.45,
+    "Close": 12780.25,
+    "Adj Close": 12780.25,
+    "Volume": null
+  },
+  "prev_session_close_2020_11_13": 12719.95,
+  "computed_close_return_pct": 0.4741,
+  "published_change_pct": 0.47,
+  "notes": "Cross-verified across Mint, Economic Times, Choice India, 5paisa, Anand Rathi, and Dhan historical summaries for the Nov 14, 2020 Muhurat session. Volume left null because no single official index volume figure was uniformly published in those sources. Original data/processed/all_stocks_ohlcv.csv and features_targets.csv are preserved unchanged for provenance of archived model predictions; this patch is applied deterministically to ^NSEI benchmark return and observation-funnel calculations, with an excluded-NaN sensitivity reported alongside.",
+  "verified_on": "2026-12-26",
+  "sources": [
+    "Mint (livemint.com) — Samvat 2077 Diwali Muhurat trading session summary, 14 Nov 2020",
+    "Economic Times (indiatimes.com) — Nifty 50 Muhurat session record high 12,828.70 / close 12,780.25",
+    "Choice India (choiceindia.com) — Nifty 50 14 Nov 2020 OHLC historical summary",
+    "5paisa (5paisa.com) — Muhurat Trading 2020 market wrap"
+  ]
+}

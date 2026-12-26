@@ -1,0 +1,52 @@
+{
+  "execution": "O2O cash-flow TR ((Open[t+2]+Div[t+2])/Open[t+1]-1)",
+  "ref_strategy": "20d_XGB_Cls_Base36_Top5Tr20",
+  "ref_n_days": 1340,
+  "ref_n_years": 5.32,
+  "ref_ann_alpha_pp": 2.66,
+  "ref_te_ann_pct": 4.59,
+  "acf": {
+    "lag1": -0.0306,
+    "lag5": 0.0172,
+    "lag10": -0.0018,
+    "lag20": -0.0099
+  },
+  "nw_lag_auto": 7,
+  "by_method": {
+    "iid_legacy": {
+      "se_ann_alpha_pp": 1.99,
+      "mde_ann_alpha_80pct_pp": 5.58,
+      "years_for_80pct_power_at_3pp_alpha": 18.4
+    },
+    "newey_west_auto": {
+      "se_ann_alpha_pp": 2.03,
+      "mde_ann_alpha_80pct_pp": 5.67,
+      "years_for_80pct_power_at_3pp_alpha": 19.0,
+      "nw_lag": 7
+    },
+    "newey_west_L20": {
+      "se_ann_alpha_pp": 1.96,
+      "mde_ann_alpha_80pct_pp": 5.5,
+      "years_for_80pct_power_at_3pp_alpha": 17.9,
+      "nw_lag": 20
+    },
+    "mbb_bl20": {
+      "se_ann_alpha_pp": 1.98,
+      "mde_ann_alpha_80pct_pp": 5.55,
+      "years_for_80pct_power_at_3pp_alpha": 18.2,
+      "block_len": 20,
+      "n_boot": 2000,
+      "ci95_ann_alpha_pp": [
+        -1.03,
+        6.54
+      ]
+    },
+    "mbb_bl40": {
+      "se_ann_alpha_pp": 1.94,
+      "mde_ann_alpha_80pct_pp": 5.45,
+      "years_for_80pct_power_at_3pp_alpha": 17.5,
+      "block_len": 40,
+      "n_boot": 2000
+    }
+  }
+}

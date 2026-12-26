@@ -318,6 +318,57 @@ def simulate_weights(weights: pd.DataFrame, r1_mat: pd.DataFrame, rt_bps: float,
     return net, turn
 
 
+def compute_cashflow_o2o_returns(raw_ohlcv: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Compute executable Open-to-Open returns using split-adjusted market Open prices
+    plus separated implied ex-date cash dividends: D[s] = C[s-1] * (1 - a[s-1]/a[s]),
+    where a[s] = AdjClose[s] / Close[s]. Avoids multiplying overnight/intraday price
+    moves by a close-based adjustment factor."""
+    stk_o = raw_ohlcv[raw_ohlcv["Ticker"] != "^NSEI"].sort_values(["Ticker", "Date"]).copy()
+    stk_o["adj_ratio"] = stk_o["Adj Close"] / stk_o["Close"].replace(0, np.nan)
+    stk_o["prev_ar"] = stk_o.groupby("Ticker")["adj_ratio"].shift(1)
+    stk_o["prev_close"] = stk_o.groupby("Ticker")["Close"].shift(1)
+    stk_o["ar_step"] = stk_o["adj_ratio"] / stk_o["prev_ar"]
+    stk_o["implied_div"] = np.where(
+        (stk_o["ar_step"] > 1.00001) & np.isfinite(stk_o["prev_close"]),
+        stk_o["prev_close"] * (1.0 - stk_o["prev_ar"] / stk_o["adj_ratio"]),
+        0.0,
+    )
+    g = stk_o.groupby("Ticker")
+    o_t1 = g["Open"].shift(-1)
+    o_t2 = g["Open"].shift(-2)
+    d_t2 = g["implied_div"].shift(-2).fillna(0.0)
+    stk_o["r1_o2o_tr"] = (o_t2 + d_t2) / o_t1 - 1.0
+    stk_o["r1_o2o_pr"] = o_t2 / o_t1 - 1.0
+    stk_o["r1_c2c_tr"] = g["Adj Close"].shift(-1) / stk_o["Adj Close"] - 1.0
+    stk_o["r1_c2c_pr"] = g["Close"].shift(-1) / stk_o["Close"] - 1.0
+    return (
+        stk_o.pivot_table(index="Date", columns="Ticker", values="r1_o2o_tr", aggfunc="first"),
+        stk_o.pivot_table(index="Date", columns="Ticker", values="r1_o2o_pr", aggfunc="first"),
+        stk_o.pivot_table(index="Date", columns="Ticker", values="r1_c2c_tr", aggfunc="first"),
+        stk_o.pivot_table(index="Date", columns="Ticker", values="r1_c2c_pr", aggfunc="first"),
+        stk_o.pivot_table(index="Date", columns="Ticker", values="implied_div", aggfunc="first"),
+    )
+
+
+def load_nsei_with_muhurat_patch(raw_ohlcv: pd.DataFrame, patch_path: Path | None = None) -> tuple[pd.Series, pd.Series]:
+    """Return (^NSEI O2O PR, ^NSEI C2C PR) aligned to stock calendar WITHOUT silent 0-fill.
+    If patch_path exists, inserts the cross-verified Nov 14, 2020 Muhurat session OHLC."""
+    nsei_raw = raw_ohlcv[raw_ohlcv["Ticker"] == "^NSEI"].sort_values("Date").copy()
+    stk_dates = pd.DatetimeIndex(sorted(raw_ohlcv[raw_ohlcv["Ticker"] != "^NSEI"]["Date"].unique()))
+    if patch_path is not None and patch_path.is_file():
+        pcfg = json.loads(patch_path.read_text(encoding="utf-8"))
+        p_dt = pd.Timestamp(pcfg["date"])
+        if p_dt not in set(nsei_raw["Date"]):
+            o = pcfg["ohlc"]
+            nsei_raw = pd.concat([nsei_raw, pd.DataFrame([{
+                "Date": p_dt, "Open": float(o["Open"]), "High": float(o["High"]),
+                "Low": float(o["Low"]), "Close": float(o["Close"]),
+                "Adj Close": float(o["Adj Close"]), "Volume": np.nan, "Ticker": "^NSEI",
+            }])], ignore_index=True).sort_values("Date").reset_index(drop=True)
+    nc = nsei_raw.set_index("Date").reindex(stk_dates)
+    return nc["Open"].shift(-2) / nc["Open"].shift(-1) - 1.0, nc["Close"].shift(-1) / nc["Close"] - 1.0
+
+
 def topk_weights_tie_fair(score_piv: pd.DataFrame, k: int = 5) -> pd.DataFrame:
     """Permutation-invariant top-k selection: tied stocks straddling rank k share remaining weight equally."""
     vals = score_piv.values
@@ -692,12 +743,10 @@ def main():
         W, p_w, W_ec, p_ec, W_ml, p_ml,
     )
 
-    # ── 5. Formal v2 Causal Regime-Conditional Routing (RQ3 / H3) at 28 bps ───
-    r1_close = stk.pivot_table(index="Date", columns="Ticker", values="fwd_return_1d", aggfunc="first")
-    stk_o = raw_ohlcv[raw_ohlcv["Ticker"] != "^NSEI"].sort_values(["Ticker", "Date"]).copy()
-    stk_o["adj_open"] = stk_o["Open"] * (stk_o["Adj Close"] / stk_o["Close"].replace(0, np.nan))
-    stk_o["fwd_open_ret_1d"] = stk_o.groupby("Ticker")["adj_open"].shift(-2) / stk_o.groupby("Ticker")["adj_open"].shift(-1) - 1.0
-    r1_open = stk_o.pivot_table(index="Date", columns="Ticker", values="fwd_open_ret_1d", aggfunc="first")
+    # ── 5. Formal v2 Causal Regime-Conditional Routing (RQ3 / H3) — PRIMARY O2O (28 bps) ───
+    r1_open, r1_open_pr, r1_close, r1_pr, _ = compute_cashflow_o2o_returns(raw_ohlcv)
+    b_o2o_ret, b_c2c_ret = load_nsei_with_muhurat_patch(raw_ohlcv, ROOT / "configs/nsei_muhurat_2020_11_14_patch.json")
+    valid_o2o_dates = r1_open.index[r1_open.notna().sum(axis=1) > 0]
 
     route_pools = [
         ("post_hoc_6", ["RF_Raw", "XGB_Rank_CS", "ElasticNet_CS", "CatBoost_Rank_CS", "GRU_Huber_CS", "ANN_RankMLP_CS"]),
@@ -736,26 +785,30 @@ def main():
                 w_parts.append(pd.DataFrame(routed_rows, index=sorted(cur_df["Date"].unique())))
 
             routed_scores = pd.concat(w_parts).sort_index()
-            sel_r = topk_weights_tie_fair(routed_scores, k=5).rolling(20, min_periods=1).mean()
-            ew_h = r1_close.reindex(sel_r.index).mean(axis=1).fillna(0.0)
-            net_r, turn_r = simulate_weights(sel_r, r1_close, 28.0, 0.0)
+            idx_ro = routed_scores.index.intersection(valid_o2o_dates)
+            sel_r = topk_weights_tie_fair(routed_scores.reindex(idx_ro), k=5).rolling(20, min_periods=1).mean()
+            sel_c2c = topk_weights_tie_fair(routed_scores, k=5).rolling(20, min_periods=1).mean()
+            ew_h = r1_open.reindex(idx_ro).mean(axis=1).fillna(0.0)
+            net_r, turn_r = simulate_weights(sel_r, r1_open, 28.0, 0.0)
+            net_r_c2c, _ = simulate_weights(sel_c2c, r1_close, 28.0, 0.0)
             mu_d, _, nw_t_r, _, _ = newey_west_stats((net_r - ew_h).values)
             cagr_r = float((1 + net_r).prod() ** (TRADING_DAYS / len(net_r)) - 1) * 100
+            cagr_r_c2c = float((1 + net_r_c2c).prod() ** (TRADING_DAYS / len(net_r_c2c)) - 1) * 100
             vol_r = float(net_r.std() * np.sqrt(TRADING_DAYS))
             sh_r = float(net_r.mean() * TRADING_DAYS / vol_r)
             sh6_r = float((net_r.mean() * TRADING_DAYS - RF_ANNUAL) / vol_r)
             eq_r = (1 + net_r).cumprod()
             dd_r = float((eq_r / eq_r.cummax() - 1).min()) * 100
 
-            rf_s = sub_h[(sub_h["model"] == "RF_Raw") & (sub_h["split"] != "split_1")].pivot_table(index="Date", columns="Ticker", values="signal_score").reindex(sel_r.index)
+            rf_s = sub_h[(sub_h["model"] == "RF_Raw") & (sub_h["split"] != "split_1")].pivot_table(index="Date", columns="Ticker", values="signal_score").reindex(idx_ro)
             w_rf = topk_weights_tie_fair(rf_s, k=5).rolling(20, min_periods=1).mean()
-            net_rf, _ = simulate_weights(w_rf, r1_close, 28.0, 0.0)
+            net_rf, _ = simulate_weights(w_rf, r1_open, 28.0, 0.0)
             cagr_rf = float((1 + net_rf).prod() ** (TRADING_DAYS / len(net_rf)) - 1) * 100
             cagr_ew = float((1 + ew_h).prod() ** (TRADING_DAYS / len(ew_h)) - 1) * 100
             route_rows.append({
-                "pool": pool_label, "horizon": h, "eval_period": "splits_2_to_6 (2021-2025 H1)", "rt_bps": 28.0,
-                "routed_cagr_pct": round(cagr_r, 2), "routed_sharpe": round(sh_r, 2),
-                "routed_sharpe_rf6": round(sh6_r, 2), "routed_max_dd_pct": round(dd_r, 2),
+                "pool": pool_label, "exec": "O2O_cashflow_TR", "horizon": h, "eval_period": "splits_2_to_6 (2021-2025 H1)", "rt_bps": 28.0,
+                "routed_cagr_pct": round(cagr_r, 2), "routed_cagr_c2c_ref_pct": round(cagr_r_c2c, 2),
+                "routed_sharpe": round(sh_r, 2), "routed_sharpe_rf6": round(sh6_r, 2), "routed_max_dd_pct": round(dd_r, 2),
                 "routed_turn_x_yr": round(0.5 * float(turn_r.mean() * TRADING_DAYS), 1),
                 "routed_two_way_turn_x_yr": round(float(turn_r.mean() * TRADING_DAYS), 1),
                 "alpha_vs_ew_pct": round(float(mu_d * TRADING_DAYS * 100), 2),
@@ -765,15 +818,11 @@ def main():
                 "last_split_picks": str(picks_log[-1]),
             })
     pd.DataFrame(route_rows).to_csv(OUT_DIR / "v2_regime_conditional_routing.csv", index=False)
-    logger.info("Saved v2_regime_conditional_routing.csv (%d rows across 2 pools)", len(route_rows))
+    logger.info("Saved v2_regime_conditional_routing.csv (%d rows, PRIMARY O2O)", len(route_rows))
 
-    # ── 6. Strategy Audit: ^NSEI (PR), EW-15 (PR & TR), Costs (23/28/35), O2O, Factors, DSR ──
-    # Price-return (Close, ex-dividends) vs Total-return (Adj Close, incl. dividends)
-    stk_o["fwd_close_ret_1d"] = stk_o.groupby("Ticker")["Close"].shift(-1) / stk_o["Close"] - 1.0
-    r1_pr = stk_o.pivot_table(index="Date", columns="Ticker", values="fwd_close_ret_1d", aggfunc="first")
-
-    # Internal style-factor proxies (zero external data fabrication!)
-    b_ret = bench_ft.set_index("Date")["fwd_return_1d"].dropna()
+    # ── 6. Strategy Audit — PRIMARY O2O (Cash-flow Open + Div) & C2C Ref Separate ─
+    # Internal style-factor proxies computed on O2O returns for consistent factor alpha!
+    b_ret = b_o2o_ret.reindex(valid_o2o_dates).dropna()
     rev2_piv = stk.pivot_table(index="Date", columns="Ticker", values="return_2d")
     mom20_piv = stk.pivot_table(index="Date", columns="Ticker", values="return_20d")
     vol20_piv = stk.pivot_table(index="Date", columns="Ticker", values="realized_vol_20d")
@@ -782,7 +831,7 @@ def main():
         hi = topk_weights_tie_fair(sig_piv, k=5)
         lo = topk_weights_tie_fair(-sig_piv, k=5)
         w = 0.5 * hi - 0.5 * lo
-        return (w * r1_close.reindex(w.index)[w.columns].fillna(0.0)).sum(axis=1)
+        return (w * r1_open.reindex(w.index)[w.columns].fillna(0.0)).sum(axis=1)
 
     fac_rev2 = ls_factor(-rev2_piv)
     fac_mom20 = ls_factor(mom20_piv)
@@ -817,14 +866,15 @@ def main():
     n_total_grid_configs = len(s_keys_all)
     ir_var_d_all510 = float(np.var(np.array(list(s_keys_28.values()), dtype=float) / np.sqrt(TRADING_DAYS), ddof=1))
 
-    # Unrounded IR pools for Top5_Tranche_20d (both plain and NW-HAC consistent!)
+    # Unrounded O2O IR pools for Top5_Tranche_20d (consistent with O2O primary evaluation!)
     t20_unr_irs, t20_unr_irs_nw = [], []
     for _, rr in top5_pool_df.iterrows():
         h_r, m_r = int(rr["horizon"]), rr["model"]
         sp_r = p05[(p05["horizon"] == h_r) & (p05["model"] == m_r)].pivot_table(index="Date", columns="Ticker", values="signal_score").sort_index()
-        w_r = topk_weights_tie_fair(sp_r, k=5).rolling(20, min_periods=1).mean()
-        net_r, _ = simulate_weights(w_r, r1_close, rt_ref, 0.0)
-        ew_r = r1_close.reindex(w_r.index).mean(axis=1).fillna(0.0)
+        idx_r = sp_r.index.intersection(valid_o2o_dates)
+        w_r = topk_weights_tie_fair(sp_r.reindex(idx_r), k=5).rolling(20, min_periods=1).mean()
+        net_r, _ = simulate_weights(w_r, r1_open, rt_ref, 0.0)
+        ew_r = r1_open.reindex(idx_r).mean(axis=1).fillna(0.0)
         d_r = (net_r - ew_r).dropna()
         if d_r.std() > 0:
             t20_unr_irs.append(float(d_r.mean() / d_r.std()))
@@ -834,19 +884,26 @@ def main():
     ir_var_d_t20 = float(np.var(t20_unr_irs, ddof=1))
     ir_var_d_t20_nw = float(np.var(t20_unr_irs_nw, ddof=1))
 
-    # Unified 96-strategy tie-fair Top5_Tranche_20d pool across ALL 24 base models x 4 horizons (NB04+05+06)
+    # Unified 96-strategy tie-fair Top5_Tranche_20d O2O pool across ALL 24 base models x 4 horizons (NB04+05+06)
     uni_irs = []
     for (h_u, m_u), g_u in all_base.groupby(["horizon", "model"]):
         sp_u = g_u.pivot_table(index="Date", columns="Ticker", values="signal_score").sort_index()
-        w_u = topk_weights_tie_fair(sp_u, k=5).rolling(20, min_periods=1).mean()
-        net_u, _ = simulate_weights(w_u, r1_close, 28.0, 0.0)
-        ew_u = r1_close.reindex(w_u.index).mean(axis=1).fillna(0.0)
+        idx_u = sp_u.index.intersection(valid_o2o_dates)
+        w_u = topk_weights_tie_fair(sp_u.reindex(idx_u), k=5).rolling(20, min_periods=1).mean()
+        net_u, _ = simulate_weights(w_u, r1_open, 28.0, 0.0)
+        ew_u = r1_open.reindex(idx_u).mean(axis=1).fillna(0.0)
         diff_u = (net_u - ew_u).dropna()
         if diff_u.std() > 0:
             uni_irs.append(float(diff_u.mean() / diff_u.std() * np.sqrt(TRADING_DAYS)))
     uni_irs_arr = np.array(uni_irs, dtype=float)
     n_uni_pool = len(uni_irs_arr)
     ir_var_d_uni = float(np.var(uni_irs_arr / np.sqrt(TRADING_DAYS), ddof=1))
+    # Load consistent O2O 510-pool variance if computed by scripts/run_final_o2o_audit.py
+    p510_o2o_csv = OUT_DIR / "v3_pool_510_o2o.csv"
+    if p510_o2o_csv.is_file():
+        _p510_df = pd.read_csv(p510_o2o_csv)
+        ir_var_d_all510 = float(np.var(_p510_df["ir_daily"].to_numpy(dtype=float), ddof=1))
+        n_all_grids_28 = int(len(_p510_df))
     logger.info(
         "DSR IR pools (28 bps) | full NB05 n=%d std=%.3f | NB05 Top5Tr20 unrounded n=%d std=%.3f (NW std=%.3f) | unified 24x4 n=%d std=%.3f | all-grid 28bps n=%d std=%.3f (total configs=%d)",
         n_full_pool, float(np.sqrt(ir_var_d * TRADING_DAYS)),
@@ -897,11 +954,11 @@ def main():
         ("20d_XGB_Cls_Base36_VolTg6", build_score_piv(p05, 20, "XGB_Cls_Base36"), p05, 20, "XGB_Cls_Base36", True, 0.06),
     ]
 
-    # Common date window benchmarks (1d OOS = 2020-01-01 .. 2025-06-26)
-    common_idx = build_score_piv(p05, 1, "RF_Raw").index
-    ew_1d = r1_close.reindex(common_idx).mean(axis=1).fillna(0.0)
-    ew_1d_pr = r1_pr.reindex(common_idx).mean(axis=1).fillna(0.0)
-    nsei_1d = b_ret.reindex(common_idx).fillna(0.0)
+    # Common date window benchmarks — PRIMARY O2O (1d OOS = 2020-01-01 .. 2025-06-25, 1,358 sessions)
+    common_idx = build_score_piv(p05, 1, "RF_Raw").index.intersection(valid_o2o_dates)
+    ew_1d = r1_open.reindex(common_idx).mean(axis=1).fillna(0.0)
+    ew_1d_pr = r1_open_pr.reindex(common_idx).mean(axis=1).fillna(0.0)
+    nsei_1d = b_ret.reindex(common_idx).dropna()
     ew_cagr = float((1 + ew_1d).prod() ** (TRADING_DAYS / len(ew_1d)) - 1) * 100
     ew_pr_cagr = float((1 + ew_1d_pr).prod() ** (TRADING_DAYS / len(ew_1d_pr)) - 1) * 100
     nsei_cagr = float((1 + nsei_1d).prod() ** (TRADING_DAYS / len(nsei_1d)) - 1) * 100
@@ -909,14 +966,14 @@ def main():
     ew_vol = float(ew_1d.std() * np.sqrt(TRADING_DAYS))
     ew_pr_vol = float(ew_1d_pr.std() * np.sqrt(TRADING_DAYS))
     logger.info(
-        "Benchmark decomposition (n=%d) | ^NSEI PR=%.2f%% | EW-15 PR=%.2f%% (+%.2f pp price/EW/surv) | EW-15 TR=%.2f%% (+%.2f pp div) | Total gap=+%.2f pp",
+        "O2O Benchmark decomposition (n=%d) | ^NSEI PR=%.2f%% | EW-15 PR=%.2f%% (+%.2f pp price/EW/surv) | EW-15 TR=%.2f%% (+%.2f pp div) | Total gap=+%.2f pp",
         len(common_idx), nsei_cagr, ew_pr_cagr, ew_pr_cagr - nsei_cagr, ew_cagr, ew_cagr - ew_pr_cagr, ew_cagr - nsei_cagr,
     )
 
-    # Benchmark rows (PR, TR, and causal vol-targeted EW-15 TR + 6% cash explicitly separated!)
+    # Benchmark rows (O2O primary: PR, TR, and causal vol-targeted EW-15 TR + 6% cash)
     ew_1d_vt_scale = get_vt_scale(common_idx, p05, 1, "RF_Raw")
-    ew_1d_vt_w = pd.DataFrame(1.0 / r1_close.shape[1], index=common_idx, columns=r1_close.columns).mul(ew_1d_vt_scale, axis=0)
-    ew_1d_vt6, _ = simulate_weights(ew_1d_vt_w, r1_close, 0.0, 0.06)
+    ew_1d_vt_w = pd.DataFrame(1.0 / r1_open.shape[1], index=common_idx, columns=r1_open.columns).mul(ew_1d_vt_scale, axis=0)
+    ew_1d_vt6, _ = simulate_weights(ew_1d_vt_w, r1_open, 0.0, 0.06)
 
     audit_rows = []
     for b_lbl, br, b_cash in [
@@ -948,38 +1005,42 @@ def main():
         })
 
     for lbl, spiv, src_df, h, ref_m, vt, cash in candidates:
-        w_fair = topk_weights_tie_fair(spiv, k=5).rolling(20, min_periods=1).mean()
-        sel_first = spiv.rank(axis=1, ascending=False, method="first").le(5).astype(float)
+        idx_o = spiv.index.intersection(valid_o2o_dates)
+        w_fair_c = topk_weights_tie_fair(spiv, k=5).rolling(20, min_periods=1).mean()
+        w_fair = topk_weights_tie_fair(spiv.reindex(idx_o), k=5).rolling(20, min_periods=1).mean()
+        sel_first = spiv.reindex(idx_o).rank(axis=1, ascending=False, method="first").le(5).astype(float)
         w_first = sel_first.div(sel_first.sum(axis=1), axis=0).rolling(20, min_periods=1).mean()
         if vt:
             sc_vt = get_vt_scale(w_fair.index, src_df, h, ref_m)
             w_fair = w_fair.mul(sc_vt, axis=0)
             w_first = w_first.mul(sc_vt, axis=0)
+            w_fair_c = w_fair_c.mul(get_vt_scale(w_fair_c.index, src_df, h, ref_m), axis=0)
 
-        ew_h = r1_close.reindex(w_fair.index).mean(axis=1).fillna(0.0)
+        ew_h = r1_open.reindex(w_fair.index).mean(axis=1).fillna(0.0)
         nsei_h = b_ret.reindex(w_fair.index).fillna(0.0)
         bench_h = simulate_weights(
             pd.DataFrame(1.0 / len(w_fair.columns), index=w_fair.index, columns=w_fair.columns).mul(
                 get_vt_scale(w_fair.index, src_df, h, ref_m) if vt else 1.0, axis=0
-            ), r1_close, 0.0, cash
+            ), r1_open, 0.0, cash
         )[0]
-        tie_frac = float((spiv.nunique(axis=1) < spiv.shape[1]).mean() * 100.0)
+        tie_frac = float((spiv.reindex(idx_o).nunique(axis=1) < spiv.shape[1]).mean() * 100.0)
 
         for rt_bps in [23.0, 28.0, 35.0]:
-            net, turn = simulate_weights(w_fair, r1_close, rt_bps, cash)
-            net_first, _ = simulate_weights(w_first, r1_close, rt_bps, cash)
-            net_o2o, _ = simulate_weights(w_fair, r1_open, rt_bps, cash)
-            net_gross, _ = simulate_weights(w_fair, r1_close, 0.0, cash)
-            # Static average-weight portfolio (tests hindsight stock tilt!)
+            # PRIMARY executable O2O cash-flow return series used for EVERY downstream metric!
+            net, turn = simulate_weights(w_fair, r1_open, rt_bps, cash)
+            net_first, _ = simulate_weights(w_first, r1_open, rt_bps, cash)
+            net_c2c_ref, _ = simulate_weights(w_fair_c, r1_close, rt_bps, cash)
+            net_gross, _ = simulate_weights(w_fair, r1_open, 0.0, cash)
             avg_w = pd.DataFrame(
                 np.tile(w_fair.mean(axis=0).values, (len(w_fair), 1)),
                 index=w_fair.index, columns=w_fair.columns,
             )
-            net_stat, _ = simulate_weights(avg_w, r1_close, 0.0, cash)
+            net_stat, _ = simulate_weights(avg_w, r1_open, 0.0, cash)
 
             cagr = float((1 + net).prod() ** (TRADING_DAYS / len(net)) - 1) * 100
             cagr_first = float((1 + net_first).prod() ** (TRADING_DAYS / len(net_first)) - 1) * 100
-            cagr_o2o = float((1 + net_o2o).prod() ** (TRADING_DAYS / len(net_o2o)) - 1) * 100
+            cagr_o2o = cagr
+            cagr_c2c_ref = float((1 + net_c2c_ref).prod() ** (TRADING_DAYS / len(net_c2c_ref)) - 1) * 100
             cagr_g = float((1 + net_gross).prod() ** (TRADING_DAYS / len(net_gross)) - 1) * 100
             cagr_st = float((1 + net_stat).prod() ** (TRADING_DAYS / len(net_stat)) - 1) * 100
 
@@ -1043,6 +1104,7 @@ def main():
                 "alpha_vs_ew_nw_t_L20": round(nw_t_ex_l20, 2),
                 "alpha_vs_nsei_pct": round(float(mu_ns * TRADING_DAYS * 100), 2),
                 "cagr_o2o_pct": round(cagr_o2o, 2),
+                "cagr_c2c_ref_pct": round(cagr_c2c_ref, 2),
                 "static_tilt_cagr_pct": round(cagr_st, 2),
                 "dynamic_add_pp": round(cagr_g - cagr_st, 2),
                 "style_alpha_ann_pct": fac_res["alpha_ann_pct"],
@@ -1072,13 +1134,14 @@ def main():
     sa28 = sa_df[(sa_df["rt_bps"] == 28.0) & (sa_df["horizon"] > 0)]
     max_o2o_diff = float((sa28["cagr_o2o_pct"] - sa28["cagr_pct"]).abs().max())
 
-    # ── 7. Statistical Power Analysis (IID, Newey-West HAC, and Moving-Block Bootstrap) ──
+    # ── 7. Statistical Power Analysis (PRIMARY O2O: IID, NW-HAC, MBB) ──
     z_a = stats.norm.ppf(0.975)
     z_b = stats.norm.ppf(0.80)
     n_yrs_oos = len(common_idx) / TRADING_DAYS
     sp_b36 = build_score_piv(p05, 20, "XGB_Cls_Base36")
-    w_b36 = topk_weights_tie_fair(sp_b36, k=5).rolling(20, min_periods=1).mean()
-    diff_b36 = (simulate_weights(w_b36, r1_close, 28.0, 0.0)[0] - r1_close.reindex(w_b36.index).mean(axis=1).fillna(0.0)).dropna()
+    idx_b36 = sp_b36.index.intersection(valid_o2o_dates)
+    w_b36 = topk_weights_tie_fair(sp_b36.reindex(idx_b36), k=5).rolling(20, min_periods=1).mean()
+    diff_b36 = (simulate_weights(w_b36, r1_open, 28.0, 0.0)[0] - r1_open.reindex(idx_b36).mean(axis=1).fillna(0.0)).dropna()
     d_arr = diff_b36.to_numpy(dtype=np.float64)
     n_ref = len(d_arr)
     n_yrs_ref = n_ref / TRADING_DAYS
@@ -1216,8 +1279,9 @@ def main():
     std23_sell = 0.00115
 
     for s_lbl, w_s, cash_s in sens_strats:
-        hb, hs, hdp = compute_historical_leg_rates(w_s.index, costs_cfg)
-        n_d = len(w_s)
+        w_o = w_s.reindex(w_s.index.intersection(valid_o2o_dates))
+        hb, hs, hdp = compute_historical_leg_rates(w_o.index, costs_cfg)
+        n_d = len(w_o)
         for stat_model, b_arr, s_arr, dp_arr in [
             ("std_rounded_23bps_exDP", np.full(n_d, std23_buy), np.full(n_d, std23_sell), np.zeros(n_d)),
             ("oct2024_flat_plus_DP", np.full(n_d, flat_buy_exact), np.full(n_d, flat_sell_exact), np.full(n_d, float(c_base["dp_charge_incl_gst_inr"]))),
@@ -1229,7 +1293,7 @@ def main():
                     sz_list = [10000000] if (stat_model == "std_rounded_23bps_exDP" and brok_mode == "zero_delivery") else sizes_inr
                     for cap_inr in sz_list:
                         met = simulate_cost_size_path(
-                            w_s, r1_close, b_arr, s_arr, dp_arr,
+                            w_o, r1_open, b_arr, s_arr, dp_arr,
                             slippage_rt_bps=float(slip_bps), brokerage_mode=brok_mode,
                             init_capital_inr=float(cap_inr),
                             brok_pct=float(c_base["brokerage_standard_pct"]),
@@ -1300,16 +1364,17 @@ def main():
         gap = p_min - p_max
         min_gap_h[str(hh)] = min(min_gap_h.get(str(hh), gap), gap)
 
-    # 1d Ensemble_CS EW_Pos (28 bps RT) & CoreTilt turnover range from NB05 strategy_grid.csv
+    # 1d Ensemble_CS EW_Pos (O2O, 28 bps RT) & CoreTilt turnover range from NB05 strategy_grid.csv
     en1_piv = build_score_piv(p05, 1, "Ensemble_CS")
-    en1_pos = (en1_piv > 0).astype(float)
+    idx_en1 = en1_piv.index.intersection(valid_o2o_dates)
+    en1_pos = (en1_piv.reindex(idx_en1) > 0).astype(float)
     w_en1_pos = en1_pos.div(en1_pos.sum(axis=1).replace(0, np.nan), axis=0).fillna(0.0)
-    en1_net, en1_turn = simulate_weights(w_en1_pos, r1_close, 28.0, 0.0)
+    en1_net, en1_turn = simulate_weights(w_en1_pos, r1_open, 28.0, 0.0)
     en1_cagr = float((1 + en1_net).prod() ** (TRADING_DAYS / len(en1_net)) - 1) * 100
     en1_vol = float(en1_net.std() * np.sqrt(TRADING_DAYS))
     en1_eq = (1 + en1_net).cumprod()
     en1_dd = float((en1_eq / en1_eq.cummax() - 1).min()) * 100
-    en1_ew = r1_close.reindex(w_en1_pos.index).mean(axis=1).fillna(0.0)
+    en1_ew = r1_open.reindex(w_en1_pos.index).mean(axis=1).fillna(0.0)
     en1_alpha_mu, _, en1_alpha_t, _, _ = newey_west_stats((en1_net - en1_ew).values)
 
     ct_df = full_pool_df[full_pool_df["rule"] == "CoreTilt_Tr20"]

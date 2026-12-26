@@ -1,0 +1,63 @@
+{
+  "raw_stock_rows": 38835,
+  "raw_stock_dates": 2589,
+  "raw_nsei_rows_yahoo": 2581,
+  "nsei_rows_after_muhurat_patch": 2582,
+  "nsei_missing_before_patch_count": 8,
+  "nsei_missing_before_patch": [
+    "2015-01-01",
+    "2015-04-15",
+    "2016-01-01",
+    "2016-08-12",
+    "2018-01-01",
+    "2019-01-01",
+    "2019-10-27",
+    "2020-11-14"
+  ],
+  "nsei_missing_after_patch_count": 7,
+  "nsei_missing_after_patch": [
+    "2015-01-01",
+    "2015-04-15",
+    "2016-01-01",
+    "2016-08-12",
+    "2018-01-01",
+    "2019-01-01",
+    "2019-10-27"
+  ],
+  "muhurat_2020_11_14_patch": {
+    "Open": 12823.35,
+    "High": 12828.7,
+    "Low": 12749.45,
+    "Close": 12780.25,
+    "Adj Close": 12780.25,
+    "Volume": null
+  },
+  "muhurat_2020_11_14_comparison": {
+    "o2o_patched_1358d_cagr_pct": 14.727,
+    "o2o_patched_n_valid": 1358,
+    "o2o_excl_nan_cagr_pct": 14.297,
+    "o2o_excl_nan_n_valid": 1356,
+    "o2o_legacy_jump_cagr_pct": 14.739,
+    "o2o_legacy_jump_n_valid": 1357,
+    "c2c_patched_1359d_cagr_pct": 14.794,
+    "c2c_excl_nan_cagr_pct": 14.561
+  },
+  "dividend_events_detected": 218,
+  "ar_downward_anomalies": 0,
+  "max_abs_cf_vs_adjopen_daily_diff": 0.000859,
+  "zero_vol_stock_rows": 15,
+  "oos_stock_rows_raw": 20400,
+  "oos_dates_raw": 1360,
+  "oos_rows_with_any_nan_feature": 280,
+  "oos_dates_with_nan_feature": 20,
+  "oos_nan_feature_cells": 910,
+  "oos_aligned_1d_c2c_rows": 20385,
+  "oos_aligned_1d_o2o_rows": 20370,
+  "oos_aligned_5d_c2c_rows": 20325,
+  "oos_aligned_5d_o2o_rows": 20310,
+  "oos_aligned_10d_c2c_rows": 20250,
+  "oos_aligned_10d_o2o_rows": 20235,
+  "oos_aligned_20d_c2c_rows": 20100,
+  "oos_aligned_20d_o2o_rows": 20085,
+  "features_archive_note": "Archived model predictions (NB04/05/06) used features_targets.csv where 2020-11-14 ^NSEI was forward-filled (1 of 1,358 OOS dates). Benchmark & active-return calculations apply the verified Muhurat bar directly without silent 0% fill."
+}

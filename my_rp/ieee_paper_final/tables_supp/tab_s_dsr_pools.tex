@@ -1,10 +1,12 @@
-\begin{tabular}{@{}lrrrrl@{}}
+\begin{tabular}{@{}lrrrrrl@{}}
 \toprule
-\textbf{Trial Pool} & \textbf{$N$} & \textbf{$N_{\text{eff}}$} & \textbf{$\bar{\rho}$} & \textbf{IR SD} & \textbf{Notes} \\
+\textbf{Trial Pool} & \textbf{$N$} & \textbf{$N_{\text{eff}}$} & \textbf{$\bar{\rho}$} & \textbf{IR SD} & \textbf{$E[\max\text{IR}|N]$} & \textbf{Basis / Notes} \\
 \midrule
-1d Top5Tr20 (O2O) & 24 & 2.1 & 0.58 & 0.365 & 24 base models at $h$=1d \\
-Unified 24$\times$4 Top5Tr20 (O2O) & 96 & 2.8 & 0.48 & 0.365 & $E[\max\mathrm{IR}|N_{96}]$=0.919 \\
-NB05 Rule Grid (O2O) & 294 & 5.8 & 0.26 & 0.771 & $E[\max\mathrm{IR}|N_{294}]$=2.229 \\
-All 3 Grids (C2C Ref.) & 510 & -- & -- & 0.725 & $E[\max\mathrm{IR}|N_{510}]$=2.218 \\
+1d Top5Tr20 & 24 & 2.08 & 0.577 & 0.295 & 0.584 & O2O TR (24 base, $h$=1d) \\
+Unified 24$\times$4 & 96 & 2.76 & 0.485 & 0.365 & 0.919 & O2O TR ($E[\max|N_{\text{eff}}{=}3]$=0.311) \\
+NB05 Rule Grid & 294 & 6.06 & 0.251 & 0.772 & 2.230 & O2O TR ($E[\max|N_{\text{eff}}{=}6]$=1.004) \\
+All 3 Grids & 510 & 4.27 & 0.352 & 0.654 & 2.001 & O2O TR ($E[\max|N_{\text{eff}}{=}4]$=0.688) \\
+\midrule
+All 3 Grids (C2C Ref.) & 510 & -- & -- & 0.725 & 2.218 & Sensitivity ONLY (never mixed w/ O2O) \\
 \bottomrule
 \end{tabular}

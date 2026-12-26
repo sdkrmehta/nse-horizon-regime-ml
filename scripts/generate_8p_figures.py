@@ -1,5 +1,5 @@
 """Generate 4 crisp, high-legibility vector PDF figures for the strict 8-page IEEE manuscript.
-Reads exclusively from verified CSV/JSON outputs in results/tables/ and data/processed/.
+Reads exclusively from verified cash-flow O2O outputs (v3_*) and Muhurat-patched ^NSEI data.
 """
 from __future__ import annotations
 
@@ -16,7 +16,13 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from v2_comprehensive_analysis import RF_ANNUAL, TRADING_DAYS, simulate_weights, topk_weights_tie_fair
+from v2_comprehensive_analysis import (  # noqa: E402
+    TRADING_DAYS,
+    compute_cashflow_o2o_returns,
+    load_nsei_with_muhurat_patch,
+    simulate_weights,
+    topk_weights_tie_fair,
+)
 
 OUT_DIR = ROOT / "my_rp/ieee_paper_final/figures_8p"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -40,49 +46,97 @@ plt.rcParams.update({
 })
 
 
-def fig1_ic_by_fdr() -> None:
-    df = pd.read_csv(TABLES / "v2_ic_stats_by_fdr.csv")
-    # 12 diverse representative models per horizon (includes top survivors, DL, heuristics, collapsed XGB)
+def fig1_ic_c2c_vs_o2o() -> None:
+    """Side-by-side comparison of C2C target IC vs executable O2O target IC & C->O overnight gap."""
+    df = pd.read_csv(TABLES / "v3_c2c_vs_o2o_ic_96.csv")
     keep = [
-        "ElasticNet_CS", "LogReg_CS", "RF_Raw", "CatBoost_Rank_CS", "LGBM_Cls_CS",
-        "XGB_Rank_CS", "XGB_Cls_Base36", "XGB_Cls_Raw", "CS_Transformer",
-        "ANN_RankMLP_CS", "GRU_Huber_CS", "LSTM_Huber_CS",
+        "ElasticNet_CS", "Ridge_CS", "LogReg_CS", "RF_Raw", "CatBoost_Rank_CS",
+        "LGBM_Cls_CS", "ExtraTrees_CS", "XGB_Cls_Base36", "XGB_Rank_CS",
+        "CS_Transformer", "GRU_Huber_CS", "LSTM_Huber_CS",
     ]
-    sub = df[df["model"].isin(keep)].copy()
-    fig, axes = plt.subplots(1, 4, figsize=(7.16, 2.38), dpi=300, sharey=False)
-    for ax, h in zip(axes, [1, 5, 10, 20]):
-        dh = sub[sub["horizon"] == h].sort_values("cs_ic_all", ascending=True)
-        y = np.arange(len(dh))
-        ax.axvline(0.0, color="#222222", lw=0.7, ls="--")
-        for yi, (_, r) in enumerate(dh.iterrows()):
-            ic, se = float(r["cs_ic_all"]), float(r["nw_se"])
-            is_by = bool(r["pass_by_05"])
-            is_bh = bool(r["pass_bh_05"])
-            col = "#1f4e79" if is_by else ("#e67e22" if is_bh else "#888888")
-            mfc = col if is_by else ("white" if is_bh else "#bbbbbb")
-            ax.plot([ic - 1.96 * se, ic + 1.96 * se], [yi, yi], color=col, lw=0.85, zorder=2)
-            ax.plot(ic, yi, marker="o", ms=3.5, color=col, markerfacecolor=mfc, markeredgewidth=0.9, zorder=3)
-        short_lbls = [
-            m.replace("_Huber_CS", "_H").replace("_Rank_CS", "_Rk").replace("_Cls_CS", "_Cl")
-             .replace("_Cls_Base36", "_B36*").replace("_Cls_Raw", "_Raw*").replace("CS_Transformer", "CS_Xfm")
-             .replace("ANN_RankMLP_CS", "RankMLP").replace("CatBoost", "CB").replace("ElasticNet_CS", "ENet")
-             .replace("LogReg_CS", "LR_CS")
-            for m in dh["model"]
-        ]
-        ax.set_yticks(y)
-        ax.set_yticklabels(short_lbls, fontsize=5.8)
-        n_bh = int(df[(df["horizon"] == h) & (df["pass_bh_05"])].shape[0])
-        n_by = int(df[(df["horizon"] == h) & (df["pass_by_05"])].shape[0])
-        ax.set_title(f"{h}d  (BH {n_bh}/24, BY {n_by}/24)", fontsize=7.1)
-        ax.set_xlabel("Mean CS-IC", fontsize=6.5)
+    d1 = df[(df["horizon"] == 1) & (df["model"].isin(keep))].sort_values("ic_o2o", ascending=True).reset_index(drop=True)
+    y = np.arange(len(d1))
+    short = [
+        m.replace("_Huber_CS", "_H").replace("_Rank_CS", "_Rk").replace("_Cls_CS", "_Cl")
+         .replace("_Cls_Base36", "_B36*").replace("CS_Transformer", "CS_Xfm")
+         .replace("CatBoost", "CB").replace("ElasticNet_CS", "ENet")
+         .replace("ExtraTrees_CS", "ET_CS").replace("LogReg_CS", "LR_CS").replace("Ridge_CS", "Ridge")
+        for m in d1["model"]
+    ]
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(7.16, 2.52), dpi=300, sharey=True, gridspec_kw={"width_ratios": [1.25, 0.85, 0.90]})
+
+    # (a) 1d C2C vs Executable O2O IC
+    ax1.axvline(0.0, color="#222222", lw=0.7, ls="--")
+    for yi, r in d1.iterrows():
+        ax1.plot([r["ic_c2c"], r["ic_o2o"]], [yi, yi], color="#aaaaaa", lw=0.8, zorder=1)
+        ax1.plot(r["ic_c2c"], yi, marker="s", ms=3.5, color="#7f8c8d", markerfacecolor="white", mew=0.9, zorder=2)
+        col = "#1f4e79" if bool(r["pass_by_o2o"]) else ("#e67e22" if bool(r["pass_bh_o2o"]) else "#999999")
+        mfc = col if bool(r["pass_by_o2o"]) else ("white" if bool(r["pass_bh_o2o"]) else "#bbbbbb")
+        ax1.plot([r["ic_o2o"] - 1.96 * r["se_o2o"], r["ic_o2o"] + 1.96 * r["se_o2o"]], [yi, yi], color=col, lw=0.85, zorder=2)
+        ax1.plot(r["ic_o2o"], yi, marker="o", ms=3.8, color=col, mfc=mfc, mew=0.9, zorder=3)
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(short, fontsize=6.0)
+    ax1.set_xlabel("1d Mean CS-IC")
+    ax1.set_title("(a) 1d C2C vs. O2O (BY: 15→5/24)")
+
+    # (b) Untradable overnight gap IC (Close[t] -> Open[t+1])
+    ax2.axvline(0.0, color="#222222", lw=0.7, ls="--")
+    cols_gap = ["#c0392b" if g >= 0.05 else "#d98880" for g in d1["ic_c2o_gap"]]
+    ax2.barh(y, d1["ic_c2o_gap"], height=0.62, color=cols_gap, alpha=0.88)
+    ax2.set_xlabel("Gap IC (C[t]→O[t+1])")
+    ax2.set_title("(b) Untradable Overnight Gap")
+
+    # (c) Mean C2C vs O2O IC across all 24 models by horizon
+    hs = [1, 5, 10, 20]
+    xh = np.arange(len(hs))
+    bw = 0.26
+    mc = [df[df["horizon"] == h]["ic_c2c"].mean() for h in hs]
+    mo = [df[df["horizon"] == h]["ic_o2o"].mean() for h in hs]
+    mg = [df[df["horizon"] == h]["ic_c2o_gap"].mean() for h in hs]
+    # Note: panel c shares y-axis if sharey=True -> DON'T share y on panel c!
+    plt.close(fig)
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(7.16, 2.52), dpi=300, gridspec_kw={"width_ratios": [1.32, 0.86, 0.92]})
+    ax1.axvline(0.0, color="#222222", lw=0.7, ls="--")
+    for yi, r in d1.iterrows():
+        ax1.plot([r["ic_c2c"], r["ic_o2o"]], [yi, yi], color="#bbbbbb", lw=0.85, zorder=1)
+        ax1.plot(r["ic_c2c"], yi, marker="s", ms=3.4, color="#666666", mfc="white", mew=0.9, zorder=2)
+        col = "#1f4e79" if bool(r["pass_by_o2o"]) else ("#e67e22" if bool(r["pass_bh_o2o"]) else "#888888")
+        mfc = col if bool(r["pass_by_o2o"]) else ("white" if bool(r["pass_bh_o2o"]) else "#bbbbbb")
+        ax1.plot([r["ic_o2o"] - 1.96 * r["se_o2o"], r["ic_o2o"] + 1.96 * r["se_o2o"]], [yi, yi], color=col, lw=0.85, zorder=2)
+        ax1.plot(r["ic_o2o"], yi, marker="o", ms=3.8, color=col, mfc=mfc, mew=0.9, zorder=3)
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(short, fontsize=6.0)
+    ax1.set_xlabel("Mean CS-IC (1d, ±1.96 NW SE)")
+    ax1.set_title("(a) 1d C2C vs. Exec. O2O")
+
+    ax2.axvline(0.0, color="#222222", lw=0.7, ls="--")
+    ax2.barh(y, d1["ic_c2o_gap"], height=0.62, color=cols_gap, alpha=0.88)
+    ax2.set_yticks(y)
+    ax2.set_yticklabels([])
+    ax2.set_xlabel("Gap IC (C[t]→O[t+1])")
+    ax2.set_title("(b) Overnight Gap IC (1d)")
+
+    ax3.bar(xh - bw, mc, width=bw, color="#7f8c8d", label="C2C Target")
+    ax3.bar(xh, mo, width=bw, color="#1f4e79", label="O2O Target")
+    ax3.bar(xh + bw, mg, width=bw, color="#c0392b", label="C→O Gap")
+    ax3.set_xticks(xh)
+    ax3.set_xticklabels([f"{h}d" for h in hs], fontsize=6.6)
+    ax3.set_ylabel("Mean IC (24 Models)")
+    ax3.set_ylim(0, 0.036)
+    ax3.set_title("(c) All-Model Avg. by Horizon")
+    ax3.legend(loc="upper right", frameon=True, framealpha=0.9, fontsize=5.6)
+
     handles = [
-        plt.Line2D([0], [0], marker="o", color="#1f4e79", mfc="#1f4e79", lw=0.9, ms=4, label="BY-FDR q<0.05 (15/96)"),
-        plt.Line2D([0], [0], marker="o", color="#e67e22", mfc="white", mew=1.0, lw=0.9, ms=4, label="BH-FDR only q<0.05 (5/96)"),
-        plt.Line2D([0], [0], marker="o", color="#888888", mfc="#bbbbbb", lw=0.9, ms=4, label="Not FDR-significant (76/96)"),
+        plt.Line2D([0], [0], marker="s", color="#666666", mfc="white", ls="none", ms=4, label="C2C target (ref.)"),
+        plt.Line2D([0], [0], marker="o", color="#1f4e79", mfc="#1f4e79", lw=0.9, ms=4, label="O2O BY-FDR q<0.05 (5/96)"),
+        plt.Line2D([0], [0], marker="o", color="#e67e22", mfc="white", mew=1.0, lw=0.9, ms=4, label="O2O BH-FDR only (12/96)"),
+        plt.Line2D([0], [0], marker="o", color="#888888", mfc="#bbbbbb", lw=0.9, ms=4, label="O2O not sig. (79/96)"),
     ]
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=True, bbox_to_anchor=(0.5, -0.025), fontsize=6.3)
-    fig.tight_layout(rect=[0, 0.06, 1, 1], w_pad=0.6)
-    fig.savefig(OUT_DIR / "fig_8p_1_ic_by_fdr.pdf", bbox_inches="tight")
+    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=True, bbox_to_anchor=(0.45, 0.005), fontsize=5.9, columnspacing=1.0)
+    fig.subplots_adjust(left=0.095, right=0.985, top=0.89, bottom=0.22, wspace=0.24)
+    fig.savefig(OUT_DIR / "fig_8p_1_ic_by_fdr.pdf")
     plt.close(fig)
 
 
@@ -96,9 +150,8 @@ def fig2_regime_leakage() -> None:
     m["d_auc"] = m["auc_raw"] - m["auc_c"]
     m["d_ic"] = m["cs_ic"] - m["ic_c"]
 
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(7.16, 2.30), dpi=300, gridspec_kw={"width_ratios": [1.18, 1.0, 1.0]})
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(7.16, 2.28), dpi=300, gridspec_kw={"width_ratios": [1.18, 1.0, 1.0]})
 
-    # (a) Regime confounding by year
     yrs = ["'20", "'21", "'22", "'23", "'24", "25H1"]
     x = np.arange(len(yrs))
     lo, md, hi = conf["mkt_low_pct"].values, conf["mkt_med_pct"].values, conf["mkt_high_pct"].values
@@ -118,7 +171,6 @@ def fig2_regime_leakage() -> None:
     ax1.set_title("(a) Nifty 50 Vol-Regime by Year")
     ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=3, frameon=False, fontsize=6.2, columnspacing=1.0, handletextpad=0.4)
 
-    # (b) & (c) RQ4 ΔAUC and ΔCS-IC vs clean WF (averaged across LogReg, RF, XGB)
     protos = [
         ("Random_5Fold_CV", "Rand 5F (Full)", "#c0392b", "-o"),
         ("Random_5Fold_Matched_OOS", "Rand 5F (OOS)", "#8e44ad", "--s"),
@@ -141,7 +193,6 @@ def fig2_regime_leakage() -> None:
         ax.set_title(tit)
     h2, l2 = ax2.get_legend_handles_labels()
     fig.legend(h2, l2, loc="lower center", bbox_to_anchor=(0.67, 0.01), ncol=5, frameon=False, fontsize=5.8, columnspacing=0.9, handlelength=1.8, handletextpad=0.35)
-
     fig.subplots_adjust(left=0.065, right=0.985, top=0.88, bottom=0.25, wspace=0.36)
     fig.savefig(OUT_DIR / "fig_8p_2_regime_leakage.pdf")
     plt.close(fig)
@@ -153,30 +204,20 @@ def fig3_o2o_equity() -> None:
     p04 = pd.read_csv(ROOT / "artifacts/upgraded_models/notebook-4/predictions_all_splits (1).csv", parse_dates=["Date"], usecols=["Date", "Ticker", "horizon", "model", "split", "signal_score"])
     p05 = pd.read_csv(ROOT / "artifacts/upgraded_models/predictions_all_splits.csv", parse_dates=["Date"], usecols=["Date", "Ticker", "horizon", "model", "split", "signal_score"])
 
-    stk = raw[raw["Ticker"] != "^NSEI"].sort_values(["Ticker", "Date"]).copy()
-    stk["adj_open"] = stk["Open"] * (stk["Adj Close"] / stk["Close"].replace(0, np.nan))
-    stk["o2o"] = stk.groupby("Ticker")["adj_open"].shift(-2) / stk.groupby("Ticker")["adj_open"].shift(-1) - 1.0
-    stk["pr_o2o"] = stk.groupby("Ticker")["Open"].shift(-2) / stk.groupby("Ticker")["Open"].shift(-1) - 1.0
-    r1_o2o = stk.pivot_table(index="Date", columns="Ticker", values="o2o", aggfunc="first")
-    r1_pr = stk.pivot_table(index="Date", columns="Ticker", values="pr_o2o", aggfunc="first")
-    nsei = raw[raw["Ticker"] == "^NSEI"].sort_values("Date").copy()
-    nsei["o2o"] = nsei["Open"].shift(-2) / nsei["Open"].shift(-1) - 1.0
-    b_o2o = nsei.set_index("Date")["o2o"]
+    r1_o2o, r1_pr, _, _, _ = compute_cashflow_o2o_returns(raw)
+    b_o2o, _ = load_nsei_with_muhurat_patch(raw, ROOT / "configs/nsei_muhurat_2020_11_14_patch.json")
     mv = ft[ft["Ticker"] != "^NSEI"].groupby("Date")["mkt_vol_20d"].first().sort_index()
 
     def piv(df, h, m):
         return df[(df["horizon"] == h) & (df["model"] == m)].pivot_table(index="Date", columns="Ticker", values="signal_score").sort_index()
 
     idx = piv(p05, 10, "RF_Raw").index.intersection(r1_o2o.index[r1_o2o.notna().sum(axis=1) > 0])
-    cols = r1_o2o.columns
-
     sub_sp = p05[(p05["horizon"] == 10) & (p05["model"] == "RF_Raw")][["Date", "split"]].drop_duplicates("Date").sort_values("Date")
     q_map = {sp: float(mv[mv.index < g["Date"].min()].dropna().quantile(0.75)) for sp, g in sub_sp.groupby("split")}
     q_s = pd.Series(sub_sp["split"].map(q_map).values, index=sub_sp["Date"].values).reindex(idx).ffill().bfill()
     mv_i = mv.reindex(idx).ffill()
     vt = pd.Series(np.where(mv_i > q_s, np.clip(q_s / mv_i, 0.4, 1.0), 1.0), index=idx)
 
-    w_ew = pd.DataFrame(1.0 / len(cols), index=idx, columns=cols)
     w_lstm = topk_weights_tie_fair(piv(p04, 10, "LSTM_Huber_CS").reindex(idx), 5).rolling(20, min_periods=1).mean()
     w_lstm_vt = w_lstm.mul(vt, axis=0)
     w_rf = topk_weights_tie_fair(piv(p05, 10, "RF_Raw").reindex(idx), 5).rolling(20, min_periods=1).mean()
@@ -190,16 +231,16 @@ def fig3_o2o_equity() -> None:
         return eq, dd, cag
 
     curves = [
-        ("10d LSTM Top5Tr20 (28 bps)", simulate_weights(w_lstm, r1_o2o, 28.0, 0.0)[0], "#2ca02c", "-", 1.35),
-        ("10d LSTM VolTg6 (28 bps, 6%)", simulate_weights(w_lstm_vt, r1_o2o, 28.0, 0.06)[0], "#16a085", "-.", 1.2),
+        ("10d LSTM* Top5Tr20 (28 bps)", simulate_weights(w_lstm, r1_o2o, 28.0, 0.0)[0], "#2ca02c", "-", 1.35),
+        ("10d LSTM* VolTg6 (28 bps, 6%)", simulate_weights(w_lstm_vt, r1_o2o, 28.0, 0.06)[0], "#16a085", "-.", 1.2),
         ("10d RF_Raw Top5Tr20 (28 bps)", simulate_weights(w_rf, r1_o2o, 28.0, 0.0)[0], "#1f77b4", "-", 1.1),
         ("EW-15 TR O2O (0 bps)", r1_o2o.reindex(idx).mean(axis=1).fillna(0.0), "#333333", "--", 1.15),
-        ("EW-15 PR O2O (0 bps)", r1_pr.reindex(idx).mean(axis=1).fillna(0.0), "#777777", "-.", 0.95),
-        ("Nifty 50 PR O2O (0 bps)", b_o2o.reindex(idx).fillna(0.0), "#111111", ":", 1.15),
+        ("EW-15 PR O2O (Open, 0 bps)", r1_pr.reindex(idx).mean(axis=1).fillna(0.0), "#777777", "-.", 0.95),
+        ("Nifty 50 PR O2O (Muh. patched)", b_o2o.reindex(idx).dropna(), "#111111", ":", 1.15),
         ("1d Ens. EW_Pos (28 bps)", simulate_weights(w_en1, r1_o2o, 28.0, 0.0)[0], "#c0392b", ":", 1.25),
     ]
 
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.16, 2.75), dpi=300, sharex=True, gridspec_kw={"height_ratios": [2.0, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.16, 2.58), dpi=300, sharex=True, gridspec_kw={"height_ratios": [2.0, 1.0]})
     ax1.axvspan(pd.Timestamp("2025-01-01"), idx.max(), color="#ffeeba", alpha=0.35, zorder=0)
     ax2.axvspan(pd.Timestamp("2025-01-01"), idx.max(), color="#ffeeba", alpha=0.35, zorder=0)
     for lbl, r_s, col, ls, lw in curves:
@@ -208,21 +249,21 @@ def fig3_o2o_equity() -> None:
         ax2.plot(dd.index, dd.values, color=col, ls=ls, lw=lw * 0.85, alpha=0.9)
     ax1.set_yscale("log")
     ax1.set_ylabel("Value (INR 100)")
-    ax1.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.92, fontsize=5.8)
+    ax1.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.92, fontsize=5.7)
     ax2.set_ylabel("DD (%)")
-    ax2.set_xlabel("Date (Aligned 10d O2O Execution Window: Jan 2020 – Jun 2025)")
+    ax2.set_xlabel("Date (Aligned 10d Cash-Flow O2O Window: Jan 2020 – Jun 2025)")
     ax2.xaxis.set_major_locator(mdates.YearLocator())
     ax2.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
-    fig.tight_layout(h_pad=0.35)
-    fig.savefig(OUT_DIR / "fig_8p_3_o2o_equity.pdf", bbox_inches="tight")
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.97, bottom=0.14, hspace=0.12)
+    fig.savefig(OUT_DIR / "fig_8p_3_o2o_equity.pdf")
     plt.close(fig)
 
 
 def fig4_power_dp() -> None:
-    pw = json.loads((TABLES / "v2_o2o_power_analysis.json").read_text(encoding="utf-8"))
-    cs = pd.read_csv(TABLES / "v2_o2o_cost_size_sensitivity.csv")
+    pw = json.loads((TABLES / "v3_o2o_power_analysis.json").read_text(encoding="utf-8"))
+    cs = pd.read_csv(TABLES / "v3_o2o_cost_size_sensitivity.csv")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.16, 2.24), dpi=300)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.16, 2.16), dpi=300)
     yrs = np.linspace(2.0, 25.0, 200)
     nr = float(pw["ref_n_years"])
     for key, lbl, col, ls in [
@@ -240,20 +281,20 @@ def fig4_power_dp() -> None:
     ax1.set_ylim(1.5, 9.5)
     ax1.set_xlabel("OOS Sample Length (Years)")
     ax1.set_ylabel("80%-Power MDE (pp/yr)")
-    ax1.set_title("(a) O2O Minimum Detectable Alpha")
-    ax1.legend(loc="upper right", frameon=True, framealpha=0.92, fontsize=5.9)
+    ax1.set_title("(a) Cash-Flow O2O Minimum Detectable Alpha")
+    ax1.legend(loc="upper right", frameon=True, framealpha=0.92, fontsize=5.8)
 
     sizes = [100000, 500000, 2500000, 10000000]
     xp = np.arange(len(sizes))
     for st, br, lbl, col, mk, ls in [
-        ("20d_XGB_Cls_Base36_Top5Tr20", "zero_delivery", "20d XGB (0 brok.)", "#1f77b4", "o", "-"),
-        ("20d_XGB_Cls_Base36_Top5Tr20", "retail_003pct_cap20", "20d XGB (0.03% cap20)", "#1f77b4", "s", "--"),
-        ("10d_LSTM_Huber_CS_Top5Tr20", "zero_delivery", "10d LSTM (0 brok.)", "#2ca02c", "^", "-"),
+        ("20d_XGB_Cls_Base36_Top5Tr20", "zero_delivery", "20d XGB† (0 brok.)", "#1f77b4", "o", "-"),
+        ("20d_XGB_Cls_Base36_Top5Tr20", "retail_003pct_cap20", "20d XGB† (0.03% cap20)", "#1f77b4", "s", "--"),
+        ("10d_LSTM_Huber_CS_Top5Tr20", "zero_delivery", "10d LSTM* (0 brok.)", "#2ca02c", "^", "-"),
         ("10d_RF_Raw_Top5Tr20", "zero_delivery", "10d RF (0 brok.)", "#e67e22", "D", ":"),
     ]:
         sub = cs[(cs["strategy"] == st) & (cs["statutory_model"] == "date_dependent_hist_plus_DP") & (cs["brokerage_mode"] == br) & (cs["slippage_rt_bps"] == 5)].set_index("portfolio_size_inr")
         ax2.plot(xp, [float(sub.loc[s, "net_cagr_pct"]) for s in sizes], color=col, marker=mk, ms=3.5, ls=ls, lw=1.2, label=lbl)
-    o2o_aud = pd.read_csv(TABLES / "v2_o2o_primary_audit.csv")
+    o2o_aud = pd.read_csv(TABLES / "v3_o2o_primary_audit.csv")
     ew_o2o_cagr = float(o2o_aud[o2o_aud["strategy"] == "BENCH_EW15_TR_O2O"]["cagr_pct"].iloc[0])
     ax2.axhline(ew_o2o_cagr, color="#111111", ls="--", lw=0.8, label=f"EW-15 TR O2O ({ew_o2o_cagr:.1f}%)")
     ax2.axhline(0.0, color="#888888", lw=0.6)
@@ -263,19 +304,19 @@ def fig4_power_dp() -> None:
     ax2.set_xlabel("Initial Capital (O2O, 20d Tranched Top-5)")
     ax2.set_ylabel("Net CAGR (%, Hist.+5+DP)")
     ax2.set_title("(b) DP & Brokerage Drag by Capital")
-    ax2.legend(loc="lower right", frameon=True, framealpha=0.92, fontsize=5.8)
+    ax2.legend(loc="lower right", frameon=True, framealpha=0.92, fontsize=5.7)
 
-    fig.tight_layout(w_pad=1.5)
-    fig.savefig(OUT_DIR / "fig_8p_4_power_dp.pdf", bbox_inches="tight")
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.88, bottom=0.18, wspace=0.28)
+    fig.savefig(OUT_DIR / "fig_8p_4_power_dp.pdf")
     plt.close(fig)
 
 
 def main() -> None:
-    fig1_ic_by_fdr()
+    fig1_ic_c2c_vs_o2o()
     fig2_regime_leakage()
     fig3_o2o_equity()
     fig4_power_dp()
-    print(f"Generated 4 compact 8-page figures in {OUT_DIR}")
+    print(f"Generated 4 v3 cash-flow O2O figures in {OUT_DIR}")
 
 
 if __name__ == "__main__":
