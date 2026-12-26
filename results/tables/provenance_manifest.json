@@ -1,0 +1,295 @@
+{
+  "schema_version": "1.1",
+  "generated_utc": "2026-12-26T16:23:56.750872+00:00",
+  "git_branch": "revision/8page-audit",
+  "git_head": "ac5a8a9790f9ac04a86c5f5d3a8ad3d1a30f6e45",
+  "python_version": "3.14.7",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "random_seeds": {
+    "primary_config_seed": 42,
+    "xgb_ablation_seeds": [
+      42,
+      101,
+      202
+    ],
+    "nb04_rnn_seeds": [
+      42,
+      101,
+      202
+    ],
+    "nb06_neural_seeds": 5,
+    "mbb_regime_wald_seed_formula": "42 + horizon",
+    "mbb_power_bl20_seed": 42,
+    "mbb_power_bl40_seed": 43
+  },
+  "packages": {
+    "numpy": "2.5.0",
+    "pandas": "3.0.5",
+    "scipy": "1.18.1",
+    "sklearn": "1.9.0",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0",
+    "torch": "2.14.0+cpu",
+    "shap": "not_installed",
+    "matplotlib": "3.11.1",
+    "seaborn": "0.13.2",
+    "yaml": "6.0.3",
+    "yfinance": "1.7.0",
+    "pytest": "9.1.1"
+  },
+  "dataset_version": "yahoo_finance_yfinance_1.7.0_2015-01-01_to_2025-06-27",
+  "provenance_notes": [
+    "Archived NB04 (notebook-4/predictions_all_splits (1).csv) and NB06 (notebook-6/predictions_all_splits.csv) predate post-audit code patches (NB04 inner_tr median imputation + rv_med_tr; NB06 scipy.stats.rankdata Spearman) and were NOT retrained locally (tensorflow/catboost unavailable on Python 3.14 Windows CPU).",
+    "Local NB05 predictions (artifacts/upgraded_models/predictions_all_splits.csv) are used by v2_comprehensive_analysis.py; Kaggle NB05 copy is preserved separately for provenance.",
+    "Track B predictions under artifacts/kaggle/ are legacy unpurged outputs (zero purge/embargo) retained as read-only provenance; patched notebooks/01-03 cannot reproduce them verbatim.",
+    "Prediction CSVs under artifacts/upgraded_models/**/predictions_all_splits*.csv are gitignored due to GitHub file-size limits (20-107 MB each); store via Zenodo/Git LFS/Kaggle release for full fresh-clone reproduction."
+  ],
+  "files": [
+    {
+      "path": "configs/experiment.yaml",
+      "exists": true,
+      "size_bytes": 2858,
+      "sha256": "b8d7eb07fa59adf46039682de814aaa6853869a2920f86f78189313103437c63"
+    },
+    {
+      "path": "configs/models.yaml",
+      "exists": true,
+      "size_bytes": 5934,
+      "sha256": "7026ff18ef54781b4d0fef6603fcfe3442d18e5a093f124341b32d221ef4fc29"
+    },
+    {
+      "path": "configs/costs.yaml",
+      "exists": true,
+      "size_bytes": 9369,
+      "sha256": "adb60661fa8021b8d569d396010ec5a62614e12a86a251cb698f6cccfeceee13"
+    },
+    {
+      "path": "data/raw/download_metadata.json",
+      "exists": true,
+      "size_bytes": 1456,
+      "sha256": "0d40e967188d44f0722b4ad1ee56bb127a7025508056fd7ac028f14771c64fbb"
+    },
+    {
+      "path": "data/processed/all_stocks_ohlcv.csv",
+      "exists": true,
+      "size_bytes": 4455042,
+      "sha256": "53510f6968eae855d1bb7f0a2e6046506d86d8c69e9010f3f54efd221e382b1f"
+    },
+    {
+      "path": "data/processed/features_targets.csv",
+      "exists": true,
+      "size_bytes": 72237598,
+      "sha256": "1d52097ec1df0b3b47372762b226aa8acd3621a90cecba8ec575b0e3b9143129"
+    },
+    {
+      "path": "data/processed/feature_list.txt",
+      "exists": true,
+      "size_bytes": 1238,
+      "sha256": "a6c88b04684fd8086cf0e6a1bbf9c7defa562cd3a4dac0ff95267499602416b0"
+    },
+    {
+      "path": "data/processed/validation_audit.json",
+      "exists": true,
+      "size_bytes": 5259,
+      "sha256": "4124d16664f5148e28fe49eec3a13c1514992bdb9f877e1cb9eaa979747692e6"
+    },
+    {
+      "path": "artifacts/upgraded_models/predictions_all_splits.csv",
+      "exists": true,
+      "size_bytes": 107593470,
+      "sha256": "7ae56cd4e00e14c6a5322fbdcdbccfd171df9c81b861627f7f6a393890635503"
+    },
+    {
+      "path": "artifacts/upgraded_models/notebook-4/predictions_all_splits (1).csv",
+      "exists": true,
+      "size_bytes": 20537992,
+      "sha256": "71c586936d39a1442468de342ff5ccd0655c1e2997dbc42e72776cfa31308f49"
+    },
+    {
+      "path": "artifacts/upgraded_models/notebook-5/upgraded_tabular_models_artifacts/predictions_all_splits.csv",
+      "exists": true,
+      "size_bytes": 106384189,
+      "sha256": "6768a3953b1f16421afab832b9b36be0f9fe37be237f81ef6d710bd95a51c18b"
+    },
+    {
+      "path": "artifacts/upgraded_models/notebook-6/predictions_all_splits.csv",
+      "exists": true,
+      "size_bytes": 92967142,
+      "sha256": "466dc4a2477bc94f3d030cfd86bb57402c7724bd9cd8b2d96e1befbc45199d04"
+    },
+    {
+      "path": "artifacts/upgraded_models/strategy_grid.csv",
+      "exists": true,
+      "size_bytes": 147288,
+      "sha256": "3d5f07f70af0e62f2cafa2645939c19752e1c943579d0b99f27506f76457505f"
+    },
+    {
+      "path": "artifacts/upgraded_models/cross_family_strategy_grid.csv",
+      "exists": true,
+      "size_bytes": 38465,
+      "sha256": "393550c797ad840cae609c0467680148bd302701f8826aa7919ed462aa5807ff"
+    },
+    {
+      "path": "artifacts/upgraded_models/mega_ensemble/mega_strategy_grid.csv",
+      "exists": true,
+      "size_bytes": 58688,
+      "sha256": "c4d76d7da15868dfdd4a9569c0263bbfc45124e8c576a6abf608af2f3d87e48f"
+    },
+    {
+      "path": "artifacts/kaggle/tabular_ml_models/predictions_all_splits.csv",
+      "exists": true,
+      "size_bytes": 14490533,
+      "sha256": "566c52a2802c291f8ed60d9411d99ab733f443d5bf3d950d1c12ecc0a3a2d354"
+    },
+    {
+      "path": "artifacts/kaggle/lstm_sequence_models/lstm_predictions_all_splits.csv",
+      "exists": true,
+      "size_bytes": 3095145,
+      "sha256": "4b4daf602f8eb72764f78d320159d7aed28d15e5cdd35b674ae51dd0c65a3521"
+    },
+    {
+      "path": "results/tables/v2_ic_stats_hac_fdr.csv",
+      "exists": true,
+      "size_bytes": 24468,
+      "sha256": "4f741ac4fc6c6a45f5f9c684f2ce47c78d7c19a1137d135ffc463c009aca30b0"
+    },
+    {
+      "path": "results/tables/v2_strategy_audit.csv",
+      "exists": true,
+      "size_bytes": 8717,
+      "sha256": "3d0c6033ec13edfaa5db5c51957ae5417ec596cd12e2a905ef39b342fa6d5fb2"
+    },
+    {
+      "path": "results/tables/v2_power_analysis.json",
+      "exists": true,
+      "size_bytes": 2321,
+      "sha256": "d70a17a289258633a5bd1fd4703f6059e756ee84123e4308be29104fcb06ca8e"
+    },
+    {
+      "path": "results/tables/v2_cost_size_sensitivity.csv",
+      "exists": true,
+      "size_bytes": 63983,
+      "sha256": "3c6289ae8f11c3d85170fa6b70b18c1bcb5107e22baa491e7c8a97db746381ee"
+    },
+    {
+      "path": "results/tables/v2_model_ensemble_inventory.csv",
+      "exists": true,
+      "size_bytes": 1446,
+      "sha256": "0be581f437741938238b53235a711610aa50ba2fa027b2671ecc8323b3fbd9eb"
+    },
+    {
+      "path": "results/tables/v2_regime_analysis.csv",
+      "exists": true,
+      "size_bytes": 8062,
+      "sha256": "0be3e3812a9de61cbe73b35372057cd191108c9cb7dea2eb7d8c975f015b9339"
+    },
+    {
+      "path": "results/tables/v2_regime_conditional_routing.csv",
+      "exists": true,
+      "size_bytes": 1944,
+      "sha256": "0540a86a7ee2807ae6c13b6e7cae960493f608eb4809ff829d171faa4e2ab8fb"
+    },
+    {
+      "path": "results/tables/v2_horizon_ranking.csv",
+      "exists": true,
+      "size_bytes": 412,
+      "sha256": "f2750321c44613843fe4a0f22c890f2e05b48dd8ea5f4e0505ae316e17064591"
+    },
+    {
+      "path": "results/tables/v2_xgb_feature_ablation_fixed.csv",
+      "exists": true,
+      "size_bytes": 1125,
+      "sha256": "1a28c744404b8f11793528c95299bf9599408d6c3875f20b48fb2568154f2188"
+    },
+    {
+      "path": "results/tables/v2_collapse_diagnostics.csv",
+      "exists": true,
+      "size_bytes": 6251,
+      "sha256": "cec8362104f001447da56f3de9dbfe05fabe877fc6d07c1def72e8d20a5c4486"
+    },
+    {
+      "path": "results/tables/rq4_leakage_ablation.csv",
+      "exists": true,
+      "size_bytes": 6661,
+      "sha256": "951248042302263ed49fa9a698c5ce8f4cd5e4ad8f18ed532c29e45a17c89455"
+    },
+    {
+      "path": "results/tables/rq4_boundary_effect.csv",
+      "exists": true,
+      "size_bytes": 2102,
+      "sha256": "121a97ad9e8b03cd94afcad4ef29a28d3e858b1f6b5519b644f8fcb2a1d4756d"
+    },
+    {
+      "path": "results/tables/rq4_summary.json",
+      "exists": true,
+      "size_bytes": 1190,
+      "sha256": "ef658c35e8b4a9a852998b382ef47299624db41e92591cc87ed2b9af787aea57"
+    },
+    {
+      "path": "results/tables/explainability_summary.json",
+      "exists": true,
+      "size_bytes": 4750,
+      "sha256": "dde46b70b619da4a21e20e99299c7549d48ae5c80bf803914bcfdd2d6bd7d311"
+    },
+    {
+      "path": "results/tables/final_summary_table.csv",
+      "exists": true,
+      "size_bytes": 1286,
+      "sha256": "e8185f54edefa8b7fd491af08e9b66c7e2dd9ad1af1e68c73bfcd1457a2af768"
+    },
+    {
+      "path": "results/tables/regression_metrics_pooled.csv",
+      "exists": true,
+      "size_bytes": 1496,
+      "sha256": "afb710972d34bf9b2f6586570830794dac045d86884bb56cfd49aa931bb54280"
+    },
+    {
+      "path": "results/tables/v2_audit_summary.json",
+      "exists": true,
+      "size_bytes": 4073,
+      "sha256": "4c2a25eb040e9a2dd259cdd89706050a46813fcde6b3a0ff5df2e42ae021224d"
+    },
+    {
+      "path": "results/tables/v2_o2o_primary_audit.csv",
+      "exists": true,
+      "size_bytes": 2321,
+      "sha256": "20f8a4127b354ce829bd64cc73f34f6e9be1c84274d11fbbe91c5c742d6bcd53"
+    },
+    {
+      "path": "results/tables/v2_o2o_power_analysis.json",
+      "exists": true,
+      "size_bytes": 1320,
+      "sha256": "77b75cc49cb64ce4d642bc30001694a0fed003ab5e2d51fca0ca07f6b1ef4e5d"
+    },
+    {
+      "path": "results/tables/v2_o2o_cost_size_sensitivity.csv",
+      "exists": true,
+      "size_bytes": 77925,
+      "sha256": "b4946af24902759a1310fe62295a08de72d50915e04c14cf8f52e13503593575"
+    },
+    {
+      "path": "results/tables/v2_ic_stats_by_fdr.csv",
+      "exists": true,
+      "size_bytes": 27686,
+      "sha256": "be654a54da6c8c6f475466cd335e9df559ac42e1e302f6db6b55bd766d5c4f53"
+    },
+    {
+      "path": "results/tables/v2_regime_analysis_by_fdr.csv",
+      "exists": true,
+      "size_bytes": 8572,
+      "sha256": "1b155e7314e552fc118b2e681a1fc6942e42c881ff7b2b57d1baa276e17fe00b"
+    },
+    {
+      "path": "results/tables/v2_dsr_pools_neff.json",
+      "exists": true,
+      "size_bytes": 1137,
+      "sha256": "0958eadb18710c43b2745f4c92ddd8657ea6312f60f85dcee8a5e77b81e20bc2"
+    },
+    {
+      "path": "results/tables/v2_data_funnel_and_nsei_audit.json",
+      "exists": true,
+      "size_bytes": 2164,
+      "sha256": "08cfc975aa43a714a37ae89682d8ba4d5eb45edff2bfaa54e783bd978696a196"
+    }
+  ]
+}

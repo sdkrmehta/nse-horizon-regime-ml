@@ -1,59 +1,171 @@
-# Transaction Cost Assumptions — Corrected Post-Audit for NSE Statutory Schedule
+# Transaction Cost Assumptions — Verified NSE Equity Delivery Schedule & Scenarios
 # Project: Horizon- and Regime-Specific ML for Stock Return Prediction
 # Market: Indian Equity (NSE) exclusively
-# Based on NSE Equity Delivery statutory schedule (Zerodha zero-brokerage &
-# standard discount-broker schedules, 2024–2025).
 #
-# AUDIT CORRECTION (2026-12-20):
-#   Earlier version charged STT (0.10%) on the SELL side only, giving an
-#   understated 13 bps zero-brokerage proxy. Under NSE Equity Delivery rules,
-#   STT of 0.10% applies on BOTH BUY and SELL legs (20.0 bps RT in STT alone).
+# TERMINOLOGY (strictly enforced across code, tables, and manuscript):
+#   - 23 bps RT : Estimated standardized statutory cost scenario (zero-brokerage
+#                 equity delivery, ex-DP, ex-slippage; Oct 2024 true-to-label
+#                 rate = 22.248 bps rounded conservatively to 23 bps).
+#   - 28 bps RT : Primary effective cost scenario = 23 bps statutory scenario
+#                 + 5 bps assumed round-trip mid-to-fill slippage.
+#   - Note      : Exact historical statutory RT (see `historical_statutory_schedule`)
+#                 varied from 22.248 to 22.345 bps after July 1, 2020 (and ~22.80 bps
+#                 in 2020 H1 under Maharashtra pre-uniform 0.01% two-leg stamp duty).
+#                 Both date-dependent and standardized 23/28 bps scenarios are evaluated
+#                 in `results/tables/v2_cost_size_sensitivity.csv`.
 
 # ─────────────────────────────────────────────
-# Indian Market Equity Delivery Cost Components
+# Standardized Base Cost Components (Oct 2024–Jun 2025 Schedule)
 # ─────────────────────────────────────────────
 costs:
   # Brokerage (zero for retail equity delivery at discount brokers e.g. Zerodha;
-  # 0.03% per leg capped at INR 20/order for non-zero brokerage tiers)
+  # 0.03% per leg capped at INR 20/order for standard retail non-zero brokerage tiers)
   brokerage_pct: 0.0               # Zero-brokerage equity delivery base case
   brokerage_standard_pct: 0.0003   # 0.03% per leg (alternate retail tier)
+  brokerage_standard_cap_inr: 20.0 # Per-order cap (INR 20/executed order)
 
   # Securities Transaction Tax (STT) — levied on BOTH buy AND sell for equity delivery
   stt_buy_pct: 0.001               # 0.10% on buy-side turnover
   stt_sell_pct: 0.001              # 0.10% on sell-side turnover
 
   # Exchange transaction charges (NSE, Oct 2024 true-to-label rate, both legs)
-  exchange_charge_pct: 0.0000297   # 0.00297% per leg (revised down from 0.00322%)
+  # Ref: SEBI/HO/MRD/TPD-1/P/CIR/2024/92 (Jul 1, 2024); NSE/FA/64232 (Sep 27, 2024)
+  exchange_charge_pct: 0.0000297   # 0.00297% per leg (revised from 0.00322%)
 
-  # NSE Investor Protection Fund Trust (IPFT) charge (both legs)
-  ipft_charge_pct: 0.000001        # 0.0001% per leg
+  # NSE Investor Protection Fund Trust (IPFT) charge (both legs, sample period)
+  # Note: Post-sample NSE/FA/73061 (Feb 27, 2026) rolled IPFT back eff. Mar 1, 2026.
+  ipft_charge_pct: 0.000001        # 0.0001% per leg (INR 10/crore)
 
   # SEBI turnover fee (both legs)
-  sebi_fee_pct: 0.000001           # 0.0001% per leg
+  sebi_fee_pct: 0.000001           # 0.0001% per leg (INR 10/crore)
 
-  # Stamp duty (buyer side only, Indian Stamp Act uniform rate)
+  # Stamp duty (buyer side only, Indian Stamp Act uniform rate eff. Jul 1, 2020)
   stamp_duty_pct: 0.00015          # 0.015% on buy-side turnover
 
   # GST on taxable components (brokerage + exchange + SEBI + IPFT)
   gst_rate: 0.18
 
+  # Flat Depository Participant (DP) charge on delivery SELL leg (per scrip per day sold)
+  # Zerodha CDSL revised from INR 13.50 + GST = INR 15.93 to INR 13.00 + GST = INR 15.34
+  # (INR 9.50 Zerodha + INR 3.50 CDSL) effective Oct 1, 2024; female primary holder:
+  # INR 12.75 + 18% GST = INR 15.05. Omitted from percentage-only primary backtests
+  # because it is order-size-dependent; modeled explicitly in sensitivity analysis.
+  dp_charge_base_inr: 13.00
+  dp_charge_incl_gst_inr: 15.34
+  dp_charge_female_incl_gst_inr: 15.05
+  dp_charge_legacy_incl_gst_inr: 15.93
+
 # ─────────────────────────────────────────────
-# Round-Trip Cost Summary (Equity Delivery)
+# Date-Dependent Historical Statutory Schedule (2020–2025 H1 OOS)
 # ─────────────────────────────────────────────
-# Buy leg (zero brokerage):
-#   STT(10.00) + Stamp(1.50) + Exchange(0.297) + SEBI(0.01) + IPFT(0.01) + GST(0.057) = 11.874 bps
-# Sell leg (zero brokerage):
-#   STT(10.00) + Exchange(0.297) + SEBI(0.01) + IPFT(0.01) + GST(0.057) = 10.374 bps
-# Statutory round-trip total (zero brokerage, ex-DP & ex-slippage): ~22.25 bps -> 23 bps conservative
-# With 5 bps slippage: ~27.25 bps -> 28 bps conservative base case
-#
-# Note: Flat DP charge (Zerodha CDSL: INR 13.50 + 18% GST = INR 15.93 per scrip sold per day)
-#       is omitted here (negligible at institutional order sizes, material for tiny retail orders).
-statutory_rt_cost_bps: 23        # Zero-brokerage NSE delivery statutory RT (~22.3 bps rounded up)
-round_trip_cost_bps: 23          # Statutory base RT (ex-slippage)
+historical_statutory_schedule:
+  - start: "2015-01-01"
+    end: "2017-06-30"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000325
+    ipft_charge_pct: 0.000000001   # ~INR 0.01/crore pre-2023 baseline
+    sebi_fee_pct: 0.000001         # Standardized proxy (historical slabs pre-2019 varied slightly)
+    stamp_buy_pct: 0.0001          # Pre-uniform state-wise; Maharashtra reference (0.01%)
+    stamp_sell_pct: 0.0001         # Maharashtra pre-Jul 2020 levied on both legs
+    gst_rate: 0.15                 # Service tax ceiling prior to GST (Jul 1, 2017)
+    dp_incl_gst_inr: 15.93
+    reference: "Pre-GST / pre-uniform Stamp Act; Maharashtra state reference"
+  - start: "2017-07-01"
+    end: "2020-06-30"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000325
+    ipft_charge_pct: 0.000000001
+    sebi_fee_pct: 0.000001
+    stamp_buy_pct: 0.0001          # Maharashtra pre-uniform reference (0.01% each side)
+    stamp_sell_pct: 0.0001
+    gst_rate: 0.18                 # GST implemented Jul 1, 2017
+    dp_incl_gst_inr: 15.93
+    reference: "GST 18%; pre-uniform Stamp Act (Maharashtra 0.01% each leg)"
+  - start: "2020-07-01"
+    end: "2020-12-31"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000325
+    ipft_charge_pct: 0.000000001
+    sebi_fee_pct: 0.000001
+    stamp_buy_pct: 0.00015         # Uniform Indian Stamp Act eff. Jul 1, 2020 (buy only)
+    stamp_sell_pct: 0.0
+    gst_rate: 0.18
+    dp_incl_gst_inr: 15.93
+    reference: "Finance Act 2019 / Indian Stamp Act uniform 0.015% buy"
+  - start: "2021-01-01"
+    end: "2023-03-31"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000345 # +6% hike to augment IPFT corpus
+    ipft_charge_pct: 0.000000001
+    sebi_fee_pct: 0.000001
+    stamp_buy_pct: 0.00015
+    stamp_sell_pct: 0.0
+    gst_rate: 0.18
+    dp_incl_gst_inr: 15.93
+    reference: "NSE/FA/46730 (Circular 15/2020, Dec 18, 2020)"
+  - start: "2023-04-01"
+    end: "2024-03-31"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000325
+    ipft_charge_pct: 0.000001      # Explicit INR 10/crore IPFT eff. Apr 1, 2023
+    sebi_fee_pct: 0.000001
+    stamp_buy_pct: 0.00015
+    stamp_sell_pct: 0.0
+    gst_rate: 0.18
+    dp_incl_gst_inr: 15.93
+    reference: "NSE/FA/56129 (Circular 1/2023, Mar 24, 2023)"
+  - start: "2024-04-01"
+    end: "2024-09-30"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000322
+    ipft_charge_pct: 0.000001
+    sebi_fee_pct: 0.000001
+    stamp_buy_pct: 0.00015
+    stamp_sell_pct: 0.0
+    gst_rate: 0.18
+    dp_incl_gst_inr: 15.93
+    reference: "NSE/FA/61137 (Mar 14, 2024)"
+  - start: "2024-10-01"
+    end: "2025-06-30"
+    stt_buy_pct: 0.001
+    stt_sell_pct: 0.001
+    exchange_charge_pct: 0.0000297 # Flat true-to-label fee
+    ipft_charge_pct: 0.000001
+    sebi_fee_pct: 0.000001
+    stamp_buy_pct: 0.00015
+    stamp_sell_pct: 0.0
+    gst_rate: 0.18
+    dp_incl_gst_inr: 15.34         # Zerodha CDSL revised INR 13.00 + 18% GST eff. Oct 1, 2024
+    reference: "SEBI/HO/MRD/TPD-1/P/CIR/2024/92; NSE/FA/64232 (Sep 27, 2024)"
+
+# ─────────────────────────────────────────────
+# Round-Trip Cost Summary (Standardized Equity Delivery Scenarios)
+# ─────────────────────────────────────────────
+# Buy leg (zero brokerage, Oct 2024 schedule):
+#   STT(10.000) + Stamp(1.500) + Exchange(0.297) + SEBI(0.010) + IPFT(0.010) + GST(0.057) = 11.874 bps
+# Sell leg (zero brokerage, Oct 2024 schedule):
+#   STT(10.000) + Exchange(0.297) + SEBI(0.010) + IPFT(0.010) + GST(0.057) = 10.374 bps
+# Statutory round-trip total (ex-DP, ex-slippage): 22.248 bps -> 23 bps standardized scenario
+# With 5 bps assumed slippage: 27.248 bps -> 28 bps primary effective scenario
+statutory_rt_cost_bps: 23        # Standardized statutory cost scenario (~22.25 bps rounded up)
+round_trip_cost_bps: 23          # Backward-compatible alias for statutory_rt_cost_bps
 round_trip_cost_pct: 0.0023      # Derived from above
-effective_rt_cost_bps: 28        # Primary realistic equity delivery RT (23 bps + 5 bps slippage)
+effective_rt_cost_bps: 28        # Primary effective scenario (23 bps statutory + 5 bps slippage)
 futures_proxy_rt_cost_bps: 10    # Indicative NSE stock-futures RT for L/S sensitivity only
+
+# ─────────────────────────────────────────────
+# Sensitivity Grid (Brokerage, Slippage, Portfolio Size)
+# ─────────────────────────────────────────────
+sensitivity:
+  slippage_rt_bps: [0, 5, 10, 20]
+  brokerage_modes: ["zero_delivery", "retail_003pct_cap20"]
+  portfolio_sizes_inr: [100000, 500000, 2500000, 10000000]  # 1L, 5L, 25L, 1Cr
 
 # ─────────────────────────────────────────────
 # Additional Assumptions

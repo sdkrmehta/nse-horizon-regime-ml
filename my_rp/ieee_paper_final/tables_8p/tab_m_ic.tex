@@ -1,0 +1,18 @@
+\begin{tabular}{@{}llrrrrrc@{}}
+\toprule
+\textbf{$h$} & \textbf{Model} & \textbf{IC} & \textbf{NW $t$} & \textbf{BH $q$} & \textbf{BY $q$} & \textbf{Cst} & \textbf{Sig} \\
+\midrule
+1d & ElasticNet\_CS & $+0.0346$ & $+4.01$ & 0.001 & 0.006 & 0 & B \\
+1d & LogReg\_CS & $+0.0339$ & $+4.25$ & $<$0.001 & 0.005 & 0 & B \\
+1d & RF\_Raw & $+0.0328$ & $+4.16$ & $<$0.001 & 0.005 & 0 & B \\
+1d & CatBoost\_Rank\_CS & $+0.0327$ & $+4.17$ & $<$0.001 & 0.005 & 0 & B \\
+1d & CS\_Transformer & $+0.0264$ & $+3.23$ & 0.008 & 0.043 & 0 & Y \\
+1d & LSTM\_Huber\_CS & $+0.0093$ & $+1.17$ & 0.407 & 1.000 & 0 & -- \\
+\midrule
+5d & RF\_Raw & $+0.0312$ & $+2.48$ & 0.057 & 0.294 & 0 & -- \\
+5d & ANN\_RankMLP\_CS & $+0.0290$ & $+2.20$ & 0.091 & 0.471 & 0 & -- \\
+\midrule
+10d & XGB\_Cls\_Base36 & $+0.0390$ & $+2.82$ & 0.026 & 0.133 & 51 & F \\
+20d & XGB\_Cls\_Base36 & $+0.0592$ & $+3.15$ & 0.010 & 0.051 & 8 & F \\
+\bottomrule
+\end{tabular}

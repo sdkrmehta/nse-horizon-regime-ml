@@ -1,0 +1,46 @@
+name: CI — Audit, Integrity & Unit Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install core dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy pandas scipy scikit-learn pyyaml pytest
+
+      - name: Ensure no tracked Python bytecode (.pyc) files
+        run: |
+          bad=$(git ls-files '*.pyc' '*__pycache__*')
+          if [ -n "$bad" ]; then
+            echo "ERROR: Tracked bytecode files found:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Syntax check all Python modules in src/ and scripts/
+        run: |
+          python -m py_compile src/*.py scripts/*.py
+
+      - name: Validate YAML configs
+        run: |
+          python -c "import yaml, pathlib; [yaml.safe_load(p.read_text(encoding='utf-8')) for p in pathlib.Path('configs').glob('*.yaml')]; print('YAML configs OK')"
+
+      - name: Run automated test suite
+        run: |
+          pytest tests/ -v --tb=short

@@ -1,0 +1,141 @@
+\documentclass[11pt,onecolumn]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{url}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+
+\title{Supplementary Material: Horizon- and Regime-Specific Machine Learning for Indian Equities (NSE Audit)}
+\author{[Author Names and Affiliations Placeholder]}
+\date{December 2026}
+
+\begin{document}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\maketitle
+\tableofcontents
+\clearpage
+
+\section{S1. Literature-Review Search, Screening, and Full 20-Paper Audit}
+\subsection{Reproducibility Disclosure of Literature Corpus}
+No live automated bibliographic database API query was run during manuscript preparation. Instead, the reviewed corpus consists of (a) 20 user-provided full-text peer-reviewed and preprint PDFs collected in the project's \texttt{research\_papers/} archive (published 2020--2026; 162,403 body words excluding references), and (b) six foundational methodological references (Newey--West 1987, Benjamini--Hochberg 1995, Bailey--L\'opez de Prado 2014, L\'opez de Prado 2018, Lundberg--Lee 2017, Kendall--Babington Smith 1939). Note that \textit{Chakravorty \& Elsayed (2025)} and \textit{Chen \& Kawashima (2026)} were originally archived as arXiv preprints (\texttt{2502.08728v2}, \texttt{2508.04975v2}) and subsequently verified against their peer-reviewed conference/journal DOIs (\texttt{10.1109/ICMI65310.2025.11141127} and \texttt{10.1007/s42521-026-00176-5}).
+
+\subsection{Screening and Methodological Audit Checklist}
+Every PDF was inspected start-to-finish (abstract, methodology, equations, experiments, tables, figures, limitations, and reference list) against nine objective audit criteria: (1) explicit forecast horizon and target definition; (2) presence of persistence or naive buy-and-hold baselines; (3) temporal splitting hygiene (chronological vs.\ random $k$-fold); (4) purging/embargo for overlapping labels; (5) train-only preprocessing/decomposition/feature-selection scope; (6) internal consistency between text, abstract, equations, and tables; (7) statutory or realistic transaction costs; (8) autocorrelation-consistent inference and multiplicity correction; and (9) cross-sectional ranking or volatility-regime evaluation.
+
+\begin{table}[!ht]
+\centering
+\caption{Full 20-Paper Methodological Audit Matrix (Condensed Summary; Complete Notes in \texttt{reports/}\allowbreak\texttt{literature\_analysis\_report.md})}
+\fontsize{6.8}{7.8}\selectfont
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}p{2.6cm}p{2.25cm}p{2.4cm}p{6.5cm}p{2.55cm}@{}}
+\toprule
+\textbf{Study (Year)} & \textbf{Market / Period} & \textbf{Models} & \textbf{Independently Audited Limitations} & \textbf{Costs / Stat.\ Test} \\
+\midrule
+Chen (2020) & 4 US, 2002--20 & SVR, LSTM, CNN-LSTM & Unmatched windows (30d vs.\ 180d); ambiguous split; no naive baseline & None / None \\
+Shen \& Shafiq (2020) & 3,558 A-sh., 18--19 & LR, SVM, RF, LSTM & $t{-}1$ oscillator predicts $c(t){-}c(t{-}10)$; TPR+FPR=1 anomaly & None / None \\
+Demirel et al.\ (2021) & 42 BIST-100, 10--19 & MLP, SVM, LSTM & Raw price levels; invalid averaged $p$; missing hyperparams & Broker \% / Inv.\ $p$ \\
+Gunduz (2021) & 8 BIST-30 hrly, 11--15 & VAE + RFE + LSTM & Unstated VAE/RFE/scaler scope; non-chrono $k$-fold & None / McNemar \\
+Namdari \& Durrani (2021) & 578 NASDAQ, 92--18 & NARX-MLP & FY17 ratios applied backwards to 2013--18; ACF misread & None / None \\
+Ilyas et al.\ (2022) & AAPL, 2021+X & RNN, GRU, FMHP & Two-sided HP/FMHP pre-split leak; 1-yr sample & None / None \\
+Shrivastav \& Kumar (2022) & KO 1m, 00--08 & H2O DL, GBM, DRF & Random 80/20 on Minute$\to$Close; abstract contradicts Table 3 & None / None \\
+Singh (2022) & Nifty 50, 96--21 & 8 ML (Orange) & Same-day OHL$\to$Close leak; repeated $k$-fold & None / None \\
+Staffini (2022) & 10 FTSE MIB, 05--21 & WGAN-GP DCGAN & 80/20 picked on EXO test (60/40 MAPE 54.73\%) & None / DM, $t$-test \\
+Naufal \& Wibowo (2023) & 3 US, 17--22 & CNN-LSTM-GRU & 1d window beats 30d (persistence proxy); $k{=}1$ Conv1D & None / None \\
+Barua et al.\ (2024) & 4 NSE + Nifty, 16--21 & 5 DL models & Future linear interp.; pre-split scaling; dup rows & None / None \\
+Long et al.\ (2024) & 37 SSE-50, 18--20 & MVL-SVM & Global $\chi^2$/TF-IDF/scaling; Sharpe 10.43 at 0 cost & None / Nemenyi \\
+Phuoc et al.\ (2024) & 30 VN-30, --21 & 4-layer LSTM & Broken 93\% baseline; MAE called acc; ES on train loss & None / None \\
+Prata et al.\ (2024) & FI-2010/LOB, 21--22 & 15 DL + Ens. & Strong benchmark; minor train+val z-score; zero fees & None / Pairwise $t$ \\
+Chakravorty \& Elsayed (2025) & TSLA insiders, 20--23 & SVM, RF, XGB, KNN & Undefined target; global RFE; txDate leak & None / None \\
+Kallimath et al.\ (2025) & Nifty 50 opt.+spot & DL (sparse spec) & Image-only results; parity risk; cites retracted source & None / None \\
+Kulkarni et al.\ (2025) & BSE India, 10--21 & TS, ML, DL & Unnamed ticker; mixed RMSE scales; no horizon test & None / None \\
+Parker et al.\ (2025) & 5 idx+AMZN, 17--22 & Stacked Ens. & Abstract vs.\ Table 5 mismatch; no OOF stack; Eq.\ 17 bug & None / None \\
+Zhang et al.\ (2025) & 5 SSE, 98--24 & VMD + TMFG + LSTM & Full-series VMD pre-split + 5-nbr bidirectional fill & None / None \\
+Chen \& Kawashima (2026) & 5 global, 16--24 & Xfm + LLM alpha & Strong stat design; minor NER leak; no B\&H & None / HLN-DM, Holm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{S2. Data Funnel, Missing \^{}NSEI Sessions, and Pipeline Architecture}
+Raw downloaded rows total 41,416 (38,835 across 15 NSE stocks $\times$ 2,589 trading sessions plus 2,581 \^{}NSEI rows). Table~S2 lists all eight missing \^{}NSEI sessions; only \texttt{2020-11-14} (Diwali Muhurat Saturday) lies inside the OOS evaluation window. \texttt{2015-01-01} is row 0 (training start); because the longest trailing feature window is 252 sessions (52-week high proximity), its backward fill never affects 2020--2025 OOS features.
+
+\begin{table}[!ht]
+\centering
+\caption{Exact Eight Missing \^{}NSEI Sessions, Imputation Rule, and Evaluation Treatment}
+\small
+\input{tables_supp/tab_s_nsei_missing.tex}
+\end{table}
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig1_pipeline_architecture.pdf}
+\caption{Full dual-track, leakage-controlled audit pipeline.}
+\end{figure}
+
+\section{S3. Historical NSE Statutory Cost Schedule and Detailed DP Drag}
+Table~S3 records exact date-dependent statutory equity-delivery rates compiled from official NSE/SEBI circulars (2017--June 2025). Post-sample circular \texttt{NSE/FA/73061} (Feb.\ 27, 2026) rolled back the April 2023 IPFT surcharge effective March 1, 2026 (outside our June 2025 sample cutoff).
+
+\begin{table}[!ht]
+\centering
+\caption{Historical NSE Equity-Delivery Statutory Cost Schedule (bps, Zero Brokerage)}
+\resizebox{\textwidth}{!}{\input{tables/tab_costs.tex}}
+\end{table}
+
+\subsection{Year-by-Year DP Drag Check (\texttt{20d XGB\_Cls\_Base36 Top5Tr20}, INR 1 Lakh, O2O)}
+Over 1,340 trading days (5.32 yrs), the strategy emits 5,721 sell scrip-days (1,075.9/yr, 4.27/day; max one CDSL charge per scrip per day sold). Ticket sizes: p10 = INR~163, median = INR~934, mean = INR~736, 99.8\% $<$ INR~2,000, 66.3\% $<$ INR~1,000, 30.6\% $<$ INR~500. Total DP fees paid = INR~90,816.34 (avg.\ INR~15.87/event; INR~15.93 pre-Oct.\ 2024, INR~15.34 thereafter). Annualized $\sum(\mathrm{DP}/\mathrm{NAV})$ by calendar year: 2020 = 29.01\%, 2021 = 13.53\%, 2022 = 22.52\%, 2023 = 12.75\%, 2024 = 12.40\%, 2025 H1 = 5.14\% (total 95.35\% / 5.32 yrs = \textbf{17.93 pp/yr}). Terminal NAV: INR~107,369 with DP versus INR~278,470 without DP (CAGR 1.35\% vs.\ 21.24\%, exact gap \textbf{19.89 pp/yr}).
+
+\section{S4. DSR Trial Pools, Effective Trials (\texorpdfstring{$N_{\mathrm{eff}}$}{Neff}), Track B, and Full 96-Row IC Table}
+
+\begin{table}[!ht]
+\centering
+\caption{Track B Unpurged Legacy Baseline (Split-Mean, 28 bps Effective RT, C2C)}
+\small
+\input{tables/tab_trackb.tex}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{DSR Trial Pools and Correlation-Adjusted Effective Trial Counts ($N_{\mathrm{eff}} = (\mathrm{tr}\,R)^2/\mathrm{tr}(R^2)$)}
+\small
+\input{tables_supp/tab_s_dsr_pools.tex}
+\end{table}
+
+\clearpage
+\begingroup
+\fontsize{7.2}{8.4}\selectfont
+\setlength{\tabcolsep}{3.5pt}
+\input{tables_supp/tab_s_ic96.tex}
+\endgroup
+
+\clearpage
+\section{S5. Extended Figures}
+\begin{figure}[!ht]\centering\includegraphics[width=0.92\textwidth]{figures/fig3_ensemble_and_corr.pdf}\caption{Five-day cross-family prediction rank correlation and ensemble IC comparison.}\end{figure}
+\begin{figure}[!ht]\centering\includegraphics[width=0.92\textwidth]{figures/fig4_regime_confounding.pdf}\caption{Volatility-regime IC by market-vol tertile and year confounding.}\end{figure}
+\begin{figure}[!ht]\centering\includegraphics[width=0.92\textwidth]{figures/fig5_rq4_leakage_ablation.pdf}\caption{Full six-protocol RQ4 leakage ablation by model family.}\end{figure}
+\begin{figure}[!ht]\centering\includegraphics[width=0.92\textwidth]{figures/fig6_shap_stability_and_targets.pdf}\caption{TreeSHAP cross-split stability (early-stopped vs.\ fixed-150) and 5d raw- vs.\ CS-excess attributions.}\end{figure}
+\begin{figure}[!ht]\centering\includegraphics[width=0.92\textwidth]{figures/fig7_equity_curves.pdf}\caption{Theoretical close-to-close (C2C) equity curves for comparison with primary O2O Figure~3.}\end{figure}
+\begin{figure}[!ht]\centering\includegraphics[width=0.92\textwidth]{figures/fig8_cost_turnover_dsr.pdf}\caption{Track B cost sweep (0--50 bps) and Track A turnover--return frontier.}\end{figure}
+
+\clearpage
+\section{S6. Kaggle GPU Retraining Instructions for Patched NB04 and NB06}
+\begin{sloppypar}
+Because the local Windows Python 3.14.7 CPU environment lacks \texttt{tensorflow} and \texttt{catboost} (and has CPU-only \texttt{torch 2.14.0+cpu}), archived Kaggle CSVs under \path{artifacts/upgraded_models/notebook-4/} and \path{notebook-6/} remain pre-patch artifacts. To regenerate corrected predictions cleanly on Kaggle GPU (T4/P100):
+\begin{enumerate}
+  \item Upload \path{data/processed/features_targets.csv}, \path{data/processed/feature_list.txt}, and \path{configs/experiment.yaml} as a private Kaggle Dataset.
+  \item Install dependencies from \path{requirements-kaggle.txt}.
+  \item Run patched \path{notebooks/04_upgraded_lstm_gru_kaggle.ipynb} (inner-train median imputation + \texttt{rv\_med\_tr} target scaling) and \path{notebooks/06_ann_deep_ensemble_kaggle.ipynb} (tie-fair \path{scipy.stats.rankdata} validation Spearman).
+  \item Replace both archived CSVs atomically (do \emph{not} mix subsets), then run:
+\end{enumerate}
+\begin{verbatim}
+python scripts/run_revision_o2o_and_stats.py
+python scripts/generate_8p_figures.py
+python scripts/generate_8p_tables.py
+python scripts/build_provenance_manifest.py
+pytest tests/ -v
+\end{verbatim}
+\end{sloppypar}
+
+\end{document}

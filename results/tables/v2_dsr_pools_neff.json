@@ -1,0 +1,33 @@
+{
+  "pool_24_1d_top5tr20_o2o": {
+    "N_nominal": 24,
+    "N_eff_participation": 2.08,
+    "mean_pairwise_corr": 0.577,
+    "ir_std_ann": 0.365,
+    "note": "Uses unified-96 IR std across 24 1d models"
+  },
+  "pool_96_all_base_top5tr20_o2o": {
+    "N_nominal": 96,
+    "N_eff_participation": 2.76,
+    "mean_pairwise_corr": 0.485,
+    "ir_std_ann": 0.365,
+    "E_max_IR_N24": 0.723,
+    "E_max_IR_Neff": 0.311,
+    "E_max_IR_N96": 0.919
+  },
+  "pool_294_nb05_grid_o2o": {
+    "N_nominal": 294,
+    "N_eff_participation": 5.8,
+    "mean_pairwise_corr": 0.258,
+    "ir_std_ann": 0.771,
+    "E_max_IR_N24": 1.527,
+    "E_max_IR_Nfull": 2.229
+  },
+  "pool_510_all_grids_c2c_ref": {
+    "N_nominal": 510,
+    "ir_std_ann": 0.725,
+    "E_max_IR_N510": 2.218,
+    "note": "Exact union across NB05, cross_family, and mega_ensemble strategy grids (28 bps, 0% cash); C2C reference."
+  },
+  "annualization_note": "DSR evaluated on daily active returns (r_strat - r_EW15_TR) under identical O2O execution; annualized IR = daily_IR * sqrt(252); non-normality uses daily skewness and Pearson kurtosis (fisher=False)."
+}

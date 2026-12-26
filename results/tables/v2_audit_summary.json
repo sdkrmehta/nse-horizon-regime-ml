@@ -119,7 +119,18 @@
   "max_dsr_t20_nw_N24": 0.273,
   "max_dsr_t20_nw_consistent_N24": 0.231,
   "dsr_t20_nw_ir_std_ann": 0.459,
+  "dsr_all510_ir_std_ann": 0.725,
+  "dsr_all510_expected_max_ir": 2.218,
   "n_all_grids_28bps": 510,
   "n_total_grid_configs": 1896,
-  "max_dsr_full_Nall": 0.0
+  "max_dsr_full_Nall": 0.0,
+  "n_derived_combiners": 16,
+  "n_derived_ensembles_blends": 13,
+  "n_derived_stacks": 3,
+  "power_iid_mde_pp": 5.4,
+  "power_nw_auto_mde_pp": 5.67,
+  "power_nw_L20_mde_pp": 5.5,
+  "power_mbb20_mde_pp": 5.55,
+  "power_nw_L20_yrs_3pp": 17.9,
+  "power_mbb20_yrs_3pp": 18.2
 }

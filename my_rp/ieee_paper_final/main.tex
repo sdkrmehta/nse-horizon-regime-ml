@@ -1,0 +1,448 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% Template base: IEEE-conference-template-062824.tex (6/27/2024)
+% Margins, column widths, line spacing, and 10pt Times body font remain unmodified.
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage[hidelinks]{hyperref}
+
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.78}
+\setcounter{dbltopnumber}{3}
+\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\dblfloatpagefraction}{0.80}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Horizon- and Regime-Specific Machine Learning for Indian Equities: A Leakage-Controlled Empirical Audit on the National Stock Exchange}
+
+\author{\IEEEauthorblockN{{[}1\textsuperscript{st} Author Full Name{]}}
+\IEEEauthorblockA{\textit{{[}Department, Institution{]}} \\
+{[}City, Country{]} \\
+{[}email@institution.edu / ORCID{]}}
+\and
+\IEEEauthorblockN{{[}2\textsuperscript{nd} Author Full Name (optional){]}}
+\IEEEauthorblockA{\textit{{[}Department, Institution{]}} \\
+{[}City, Country{]} \\
+{[}email@institution.edu / ORCID{]}}
+}
+
+\maketitle
+
+\begin{abstract}
+Empirical studies of machine learning for daily equity forecasting frequently report optimistic accuracy and profitability metrics while omitting leakage controls, naive persistence baselines, multiplicity corrections, and statutory market frictions. This study presents a leakage-controlled, multi-family empirical audit of horizon- and regime-specific return prediction on the National Stock Exchange (NSE) of India, covering 15 liquid large-cap constituents and the Nifty 50 price index from January 2015 through June 2025. Across six purged and embargoed expanding walk-forward splits (2020 to June 2025), 24 unique base models spanning heuristic, linear, bagged-tree, gradient-boosted, recurrent, convolutional, residual MLP, and cross-stock Transformer architectures are evaluated alongside one constant baseline and 16 derived combiners (13 fixed ensembles or blends and three stacks), plus a preserved legacy five-model directional baseline. Under Newey--West inference and Benjamini--Hochberg false discovery rate control across 96 model-horizon tests, 20 cross-sectional information coefficients remain significant, including 18 of 24 one-day models (0/24 at 5 days, 1/24 at 10 days, and 1/24 at 20 days), led by regularized linear and shallow tree models rather than deep sequence networks. None of 60 regime-heterogeneity tests survive multiplicity control, causal regime routing does not significantly beat a global Random Forest, and no ensemble outperforms the best single model net of costs. A six-protocol ablation shows that random shuffling and date-grouped cross-validation drive substantial optimism, whereas unpurged walk-forward boundaries produce negligible average bias. Under India's standardized 28 bps effective equity-delivery cost scenario (23 bps estimated statutory charges plus 5 bps assumed slippage), high-turnover daily portfolios lose money. Separately, no strategy survives multiple-testing-adjusted Deflated Sharpe Ratio screening (maximum 0.398 on the narrowest 24-trial pool; 0.000 across all 510 unique 28 bps configurations, well below 0.95), and serial-dependence-adjusted power analysis indicates that 5.32 out-of-sample years cannot detect annual alphas below 5.50--5.55 pp at 80\% power. Finally, portfolio-size sensitivity reveals that fixed depository charges impose severe drag on small retail accounts using overlapping tranche rebalancing.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Cross-sectional ranking, data leakage, Deflated Sharpe Ratio, Indian equity market, machine learning, National Stock Exchange, regime dependence, statistical power, transaction costs, walk-forward validation.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Machine learning and deep learning models have become standard tools in academic equity forecasting, yet headline reported performance rarely translates into realizable post-cost returns. Across recent studies, coefficients of determination above 0.97, directional accuracies exceeding 85\%, or double-digit Sharpe ratios often arise from non-stationary price-level regressions lacking persistence baselines, pre-split preprocessing, or zero-cost evaluation \cite{singh2022,shrivastav2022,shen2020,long2024,parker2025}. Studies of Indian equities on the National Stock Exchange (NSE) and Bombay Stock Exchange (BSE) exhibit the same vulnerabilities, including contemporaneous intraday leakage \cite{singh2022,kallimath2025}, future-using interpolation \cite{barua2024}, undocumented tickers and horizons \cite{kulkarni2025}, and omitted two-sided Securities Transaction Tax (STT).
+
+Motivated by recent benchmark audits that emphasize transparent negative findings \cite{prata2024,chen2026}, this paper audits \textit{NSE Horizon Regime ML}, a reproducible dual-track evaluation framework over 15 liquid NSE large-cap stocks and the Nifty 50 index from January 2015 through June 2025 (1,359 out-of-sample trading days at the one-day horizon, spanning January 2020 through June 2025). Rather than proposing a new neural architecture or claiming deployable trading profits, we distinguish strictly between \textit{predictive signal quality} and \textit{executable post-cost investment performance}.
+
+Consistent with the project repository, we organize the investigation around six research questions:
+\begin{itemize}
+  \item \textbf{RQ1 (Volatility Regimes):} Does cross-sectional ranking skill differ across low-, medium-, and high-volatility market regimes once calendar-year confounding and serial dependence are controlled?
+  \item \textbf{RQ2 (Horizon Concordance):} Are model rankings stable across 1-, 5-, 10-, and 20-day forecast horizons?
+  \item \textbf{RQ3 (Regime Routing):} Does strictly causal, regime-conditional model selection outperform a global Random Forest net of transaction costs?
+  \item \textbf{RQ4 (Validation Leakage):} How strongly do random row shuffling, date-grouped cross-validation, unpurged walk-forward boundaries, and global feature scaling inflate out-of-sample metrics?
+  \item \textbf{RQ5 (Predictive vs.\ Trading Edge):} Do statistically significant ranking signals survive realistic Indian statutory delivery frictions, brokerage, depository charges, and multiple-testing Sharpe adjustments?
+  \item \textbf{RQ6 (Attribution Stability and Collapse):} How do early-stopping collapse and target definition affect naive feature ablations and TreeSHAP stability?
+\end{itemize}
+
+This work makes four empirical contributions:
+\begin{enumerate}
+  \item \textbf{Reconciled Multi-Family NSE Benchmark:} We audit 24 unique base models, one constant baseline, and 16 derived combiners (13 fixed ensembles or blends and three stacks) across six purged and embargoed walk-forward splits (24/24 boundary audits passing; 81,060 aligned stock-date-horizon keys across three notebook tracks), alongside a preserved five-model unpurged legacy baseline and documented data-quality anomalies.
+  \item \textbf{Multiplicity- and Autocorrelation-Controlled Inference:} We combine Newey--West heteroskedasticity- and autocorrelation-consistent (HAC) covariance estimation \cite{newey1987}, Benjamini--Hochberg false discovery rate (BH-FDR) control \cite{benjamini1995}, moving-block bootstrap (MBB) joint Wald tests, multi-pool Deflated Sharpe Ratios (DSR) \cite{bailey2014}, and serial-dependence-adjusted statistical power analysis—explicitly separating selection-bias testing (DSR) from sample-size power.
+  \item \textbf{Decoupled Leakage and Collapse Diagnostics:} A six-protocol ablation isolates bidirectional cross-validation leakage from boundary overlap and scaling leakage, while fixed-tree controls expose how early-stopping collapse distorts both feature ablation and TreeSHAP concordance \cite{lundberg2017}.
+  \item \textbf{Official NSE Cost, Benchmark, and Retail-Size Audit:} We document historical NSE equity-delivery circulars from 2017 to 2025, separate standardized 23 bps statutory and 28 bps effective cost scenarios from exact date-dependent rates, quantify fixed depository charge drag across portfolio sizes from INR~1 lakh to INR~1 crore, and decompose price-return versus total-return benchmarks.
+\end{enumerate}
+
+The remainder of the paper proceeds as follows. Section~II synthesizes the 20 reviewed studies. Section~III details the dataset, targets, causal features, and validation architecture. Section~IV describes the model inventory, statistical tests, and NSE transaction cost framework. Section~V reports the empirical findings across both tracks, followed by cost-size sensitivity, gap mapping, and threats to validity in Section~VI. Section~VII concludes.
+
+\section{Related Work and Literature Synthesis}
+We examined 20 equity-forecasting studies published between 2020 and 2026 across US, European, Chinese, Turkish, Vietnamese, and Indian markets. Table~\ref{tab:lit_matrix} separates each paper's author-reported headline results from independently audited methodological limitations.
+
+\begin{table*}[!t]
+\caption{Cross-Study Comparison of 20 Audited Equity Forecasting Papers (Author-Reported Headlines Separated From Independently Identified Issues)}
+\label{tab:lit_matrix}
+\centering
+\fontsize{6.3}{7.2}\selectfont
+\renewcommand{\arraystretch}{0.94}
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.20cm}>{\raggedright\arraybackslash}p{2.15cm}>{\raggedright\arraybackslash}p{2.10cm}>{\raggedright\arraybackslash}p{5.55cm}>{\raggedright\arraybackslash}p{2.85cm}>{\raggedright\arraybackslash}p{1.75cm}@{}}
+\toprule
+\textbf{Study (Year)} & \textbf{Market / Period} & \textbf{Models} & \textbf{Validation \& Independently Audited Issues} & \textbf{Author-Reported Headline} & \textbf{Costs / Stat.\ Test} \\
+\midrule
+Chen (2020) \cite{chen2020jmo} & 4 US stocks, 2002--20 & SVR, LSTM, CNN-LSTM & Unmatched lookback windows (30d OHLCV vs.\ 180d Adj.\ Close); ambiguous split; no naive baseline or scaler scope & SVR MAPE 0.085--0.86; CNN-LSTM 0.55--4.17 & None / None \\
+Shen \& Shafiq (2020) \cite{shen2020} & 3,558 A-shares, 2018--19Q1 & LR, SVM, RF, LSTM & Overlap leak: $t{-}1$ oscillators predict $c(t){-}c(t{-}10)$; $\mathrm{TPR}{+}\mathrm{FPR}{=}1$ anomaly; inconsistent Table 8 & 93.25\% acc.\ (LR/SVM $\approx$90\%) & None / None \\
+Demirel et al.\ (2021) \cite{demirel2021} & 42 BIST-100, 2010--19 & MLP, SVM, LSTM & Raw price levels; no naive baseline; invalid averaged $p$-values; missing hyperparameters; duplicate ticker & Close $R^2$: LSTM 0.978, MLP 0.978 & Broker \% / Inv.\ $p$ \\
+Gunduz (2021) \cite{gunduz2021} & 8 BIST-30, hrly 2011--15 & VAE+RFE+LSTM-attn & Unstated VAE/RFE/scaler fit scope; non-chronological $k$-fold; 84\% vs.\ 16.7\% reduction discrepancy & Acc.\ 0.685 (own), 0.676 (VAE) & None / McNemar \\
+Namdari \& Durrani (2021) \cite{namdari2021} & 578 NASDAQ, 1992--18 & NARX-MLP & Severe look-ahead: FY17 ratios applied to 2013--18; ACF decay misclassified as stationarity & Dir.\ acc.\ 70.36\%; $R{=}0.997$ & None / None \\
+Ilyas et al.\ (2022) \cite{ilyas2022} & AAPL, 2021 ($\approx$251d)+X & RNN, GRU, FMHP & Two-sided HP/FMHP filter leaks future pre-split; single-year sample; inconsistent metric scales & Acc.\ 70.88\%; RMSE 0.04 & None / None \\
+Shrivastav \& Kumar (2022) \cite{shrivastav2022} & NYSE KO 1m, 2000--08 & H2O DL, GBM, DRF, Ens. & Severe leak: random 80/20 split mapping minute index to Close; abstract conflicts with Table 3 & DRF $R^2{=}0.9999$, RMSE 0.057 & None / None \\
+Singh (2022) \cite{singh2022} & NSE Nifty 50, 1996--21 & 8 ML (Orange GUI) & Same-day OHL-to-Close leak; repeated $k$-fold; tree non-extrapolation interpreted as overfitting & LR/ANN $R^2{=}0.999$; RF $-0.952$ & None / None \\
+Staffini (2022) \cite{staffini2022} & 10 FTSE MIB, 2005--21 & WGAN-GP DCGAN & Rigorous stat.\ tests; 80/20 split selected on test results (60/40 MAPE 54.73\%); no buy-and-hold baseline & 1d MAPE 1.55--2.69\%; 5d 2.28--5.88\% & None / $t$-test, DM \\
+Naufal \& Wibowo (2023) \cite{naufal2023} & TSLA, GOOG, TWTR, 17--22 & CNN-LSTM-GRU & 1d window beats 30d (persistence proxy); no naive baseline; $k{=}1$ Conv1D; split mismatch & MAE 4.53 (1d) vs.\ 5.72 (30d) & None / None \\
+Barua et al.\ (2024) \cite{barua2024} & 4 NSE + Nifty 50, 16--21 & 5 DL (RNN/LSTM/GRU) & Future-using linear interpolation; pre-split scaling; duplicated RNN/LSTM rows; unstated horizon & Neg.\ $R^2$ for TCS and Nifty 50 & None / None \\
+Long et al.\ (2024) \cite{long2024} & 37 SSE-50, 18--20+news & MVL-SVM (MKL) & Global $\chi^2$/TF-IDF/max-abs scaling; zero-latency fill; Table 2 mean below minimum & Acc.\ 87.9\%; Sharpe 10.43 (0 cost) & None / Nemenyi \\
+Phuoc et al.\ (2024) \cite{phuoc2024} & VN-Index + 30 VN-30, --21 & 4-layer LSTM & Broken 93\% limit baseline; MAE described as accuracy; early stopping on train loss; survivorship & PNJ 97.7\%, NVL 78.9\% (3m) & None / None \\
+Prata et al.\ (2024) \cite{prata2024} & FI-2010, LOB-21/22 & 15 DL + 2 Ens.\ + RF/XGB & Strong benchmark design; minor train+val $z$-score, 10d windows, METALOB test split & F1 87.7\%$\to$60.4\%; ens.\ fails & None / Pairwise $t$ \\
+Chakravorty \& Elsayed (2025) \cite{chakravorty2025} & TSLA insiders, 2020--23 & SVM, RF, XGB, KNN, DT & Undefined target; global RFE; dollar volume leaks price; transaction-date leakage & SVM-RBF 88\% vs.\ DT 68\% & None / None \\
+Kallimath et al.\ (2025) \cite{kallimath2025} & NSE Nifty 50 opt.\ + spot & DL (sparse spec) & No numeric result tables (figures only); options-to-spot parity risk; cites retracted source & Visual plots only (no table) & None / None \\
+Kulkarni et al.\ (2025) \cite{kulkarni2025} & BSE India (unnamed), 10--21 & TS, MLP, LSTM, SVR/RF/XGB & Scale mismatch (0.6--2.8 vs.\ 14.5--249.7 RMSE); MLP vs.\ XGB conflict; no horizon test & Pre- vs.\ COVID comparison & None / None \\
+Parker et al.\ (2025) \cite{parker2025} & 5 indices + AMZN, 17--22 & ARIMA, RF, LSTM, GRU, Xfm & Abstract vs.\ Table 5 $R^2$ mismatch; no OOF stack; exogenous DJI/GSPC; Eq.\ 17 DA bug & Table 5 $R^2$ 0.963--0.987; DA .84--.92 & None / None \\
+Zhang et al.\ (2025) \cite{zhang2025} & 5 SSE stocks, 1998--24 & VMD+TMFG+LSTM & Severe look-ahead: full-series VMD pre-split + 5-neighbor bidirectional fill; winner typo & $R^2$ 0.9780--0.9966 & None / None \\
+Chen \& Kawashima (2026) \cite{chen2026} & 5 global caps, 2016--24 & Transformer, LSTM, RF+LLM & Rigorous stat.\ design; minor full-sample NER leak; no buy-and-hold; $t{-}1{\to}t{+}1$ step & IC $-0.042$ to $+0.055$; MSE $10^{-4}$ & None / HLN-DM, Holm \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Indian and Emerging-Market Forecasting}
+Four reviewed papers examine Indian equities directly. Singh \cite{singh2022} reports $R^2{=}0.999$ for linear and neural models alongside negative $R^2$ for trees on the Nifty 50 (1996--2021), but regresses closing prices on contemporaneous open, high, and low values under repeated $k$-fold cross-validation. Barua et al.\ \cite{barua2024} candidly report negative $R^2$ values for TCS ($-1.79$ to $-0.05$) and the Nifty 50 ($-1.94$ to $-0.04$), yet apply future-leaking linear interpolation and pre-split scaling. Kallimath et al.\ \cite{kallimath2025} omit dates, hyperparameters, and numeric tables while exposing models to options-to-spot parity leakage, and Kulkarni et al.\ \cite{kulkarni2025} leave the evaluated BSE ticker unnamed while mixing RMSE scales across model families. Broader emerging-market studies across Turkey \cite{demirel2021,gunduz2021}, China \cite{shen2020,long2024,zhang2025}, and Vietnam \cite{phuoc2024} predominantly evaluate non-stationary price levels or unpurged classification splits without statutory transaction costs.
+
+\subsection{Validation Hygiene and Empirical Benchmarks}
+Across the 20 papers, validation errors fall into four recurring patterns: (i) random row shuffling of autocorrelated financial series \cite{shrivastav2022,singh2022}; (ii) overlapping target-oscillator windows or contemporaneous price inputs \cite{shen2020,chakravorty2025}; (iii) full-series filtering or backward-applied fundamentals prior to splitting \cite{namdari2021,ilyas2022,zhang2025}; and (iv) global feature selection or scaling fitted on the combined sample \cite{gunduz2021,long2024}. Few studies apply purging and embargoes tailored to overlapping multi-day targets \cite{lopezdeprado2018}.
+
+By contrast, two recent benchmarks set higher empirical standards. Prata et al.\ \cite{prata2024} evaluate 15 limit-order-book deep learning models and show that F1 declines sharply across volatility regimes ($87.7\%$ to $60.4\%$) while ensembles fail to outperform the best individual network. Chen and Kawashima \cite{chen2026} combine multiple random seeds, train-only scaling, Harvey--Leybourne--Newbold Diebold--Mariano tests, and Holm--Bonferroni corrections, reporting modest Pearson information coefficients ranging from $-0.042$ to $+0.055$ (with 10 of 25 negative). Staffini \cite{staffini2022} similarly uses Diebold--Mariano tests and highlights split sensitivity on FTSE MIB equities. These sober findings contrast sharply with unpurged stacking claims \cite{parker2025} and zero-cost Sharpe ratios above 10 \cite{long2024}.
+
+\subsection{Systematic Corpus Gaps}
+A full-text keyword audit across all 20 body texts (excluding references) quantifies how rarely modern financial econometrics safeguards appear: \textit{cross-sectional} ranking (0/20), \textit{walk-forward} or \textit{expanding window} validation (0/20; only \cite{parker2025} uses rolling windows), \textit{purging}, \textit{embargo}, or \textit{survivorship bias} (0/20), \textit{SHAP} attributions (0/20), \textit{Newey--West} HAC standard errors (0/20), \textit{BH-FDR} or multiple-testing adjustments (0/20), \textit{Spearman / Rank IC} (0/20; \cite{chen2026} reports Pearson IC), \textit{regime} conditioning (1/20 \cite{parker2025}), and \textit{transaction costs} (2/20 qualitatively \cite{demirel2021,prata2024}; 0/20 statutory fee schedules, DP fees, or DSR). These omissions motivate the leakage-controlled audit protocol detailed below.
+
+\section{Dataset, Feature Construction, and Validation}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.90\textwidth]{figures/fig1_pipeline_architecture.pdf}
+\caption{Dual-track, leakage-controlled audit pipeline for \textit{NSE Horizon Regime ML} (2015--2025 H1; out-of-sample 2020--2025 H1). Track A aligns 24 base models across 81,060 stock-date-horizon keys per notebook track alongside 16 derived combiners; Track B preserves the unpurged five-model legacy baseline for comparison.}
+\label{fig:pipeline}
+\end{figure*}
+
+Fig.~\ref{fig:pipeline} illustrates the dual-track architecture. Track B preserves historical unpurged baseline outputs from early project experiments, whereas Track A enforces strict purging, embargoing, cross-sectional target demeaning, and multi-horizon testing across four horizons ($h\in\{1,5,10,20\}$ trading days).
+
+\subsection{Universe, Provenance, and Data-Quality Audit}
+Daily OHLCV data for 15 liquid NSE large-cap stocks—Reliance Industries, TCS, HDFC Bank, Infosys, ICICI Bank, Hindustan Unilever, ITC, SBI, Bharti Airtel, Larsen \& Toubro, Kotak Mahindra Bank, Axis Bank, Bajaj Finance, Maruti Suzuki, and Wipro—plus the Nifty 50 index (\^{}NSEI) were downloaded via Yahoo Finance (\texttt{yfinance} v1.7.0) targeting January 1, 2015 through June 30, 2025 (last available session: June 27, 2025). Each equity contains 2,589 trading sessions (38,835 stock-days); the Nifty 50 index contains 2,581 sessions (41,416 rows total), missing eight dates filled forward (plus a single-session backward fill on January 1, 2015). Because Yahoo Finance does not distribute a historical point-in-time Nifty 50 constituent archive or a Nifty 50 Total Return Index (TRI) feed (\^{}NSEI exhibits zero difference between Close and Adjusted Close), the sample applies 2025 surviving large-caps retrospectively. Section~VI explicitly quantifies the resulting benchmark gap and survivorship-bias implications.
+
+Independent quality checks confirm zero duplicate keys and zero raw missing prices, but identify 15 zero-volume flat-OHLC stock-days: one affecting Maruti Suzuki on August 12, 2015, and a Yahoo Finance stale-bar anomaly affecting 14 of 15 stocks (all except ITC) on March 18, 2025. Rolling ratios propagate 910 out-of-sample missing feature cells across 280 stock-days (20 trading sessions from March 18 to April 17, 2025). Excluding those 20 sessions alters pooled cross-sectional IC by at most 0.00501 (10-day Ridge) without changing any BH-FDR significance verdict.
+
+\subsection{Targets and Strictly Causal Features}
+All OHLC fields are scaled by $\mathrm{Adj~Close}/\mathrm{Close}$ prior to indicator calculation to adjust for splits and dividends. For stock $i$, date $t$, and horizon $h\in\{1,5,10,20\}$, raw and cross-sectionally demeaned forward returns and binary direction labels are defined as
+\begin{align}
+  r_{i,t}^{(h)} &= P_{i,t+h}^{\mathrm{adj}}/P_{i,t}^{\mathrm{adj}}-1, & y_{i,t}^{(h,\mathrm{raw})} &= \mathbb{I}[r_{i,t}^{(h)}>0], \label{eq:ret_raw}\\
+  r_{i,t}^{(h,\mathrm{cs})} &= r_{i,t}^{(h)}-\tfrac{1}{|S_t|}\textstyle\sum_{j\in S_t} r_{j,t}^{(h)}, & y_{i,t}^{(h,\mathrm{cs})} &= \mathbb{I}[r_{i,t}^{(h,\mathrm{cs})}>0]. \label{eq:ret_cs}
+\end{align}
+Upward equity drift steadily skews raw binary labels as horizon grows: over 2015--2025 H1, positive raw-return rates rise from 51.05\% at 1 day (mean $+7.35$ bps, SD $177.10$ bps) to 53.78\% at 5 days ($+36.46$ bps), 55.53\% at 10 days ($+72.39$ bps), and 57.73\% at 20 days ($+142.54$ bps), whereas cross-sectional excess returns remain mean-zero by construction on every valid date (SD $141.34$ to $602.73$ bps). Trailing target positions are strictly preserved as missing values rather than zero-filled.
+
+Seventy-five stationary, trailing-only features cover five families: (i) returns, trend ratios, and oscillators (23 features: 1--20d returns, SMA/EMA ratios, crossovers, RSI-14, ROC, Williams \%R, MACD); (ii) volatility and range (7 features: 5--20d rolling volatility, 20d realized volatility, ATR-14\%, Bollinger width, high-low range); (iii) volume, microstructure, and calendar encodings (16 features: relative volume, volume trend, overnight gaps, intraday returns, close location value, 52-week high proximity, return $z$-scores, sine/cosine day-of-week); (iv) market context and residuals (15 features: Nifty 50 returns, volatility, SMAs, 60d rolling beta, excess/residual returns, volatility ratio); and (v) same-day cross-sectional ranks and $z$-scores (14 features, including Amihud illiquidity). The largest linear target correlation across all features is 52-week high proximity ($-0.0265$ at 1d to $-0.1178$ at 20d). Automated truncation-invariance testing confirms that perturbing all prices strictly after date $t$ leaves every one of the 75 features at date $t$ unchanged to $10^{-12}$ precision. Note that the legacy identifier ``Base36'' actually contains 35 features because integer day-of-week was converted into sine and cosine encodings.
+
+\subsection{Purged and Embargoed Walk-Forward Splits}
+Table~\ref{tab:splits} summarizes the six expanding walk-forward splits (2020 through June 2025). Before each test boundary, the splitter purges $h{+}1$ unique trading days (ensuring no training target references the first test closing price) and adds a five-day embargo buffer. All 24 split-horizon boundary audits pass programmatically, yielding exact trading-day gaps of 7, 11, 16, and 26 sessions for $h=1,5,10,20$. Within each outer training window, a chronological purged internal validation segment (15\%, at least 60 sessions) governs early stopping and checkpoint selection.
+
+\begin{table*}[!t]
+\centering
+\begin{minipage}[t]{0.42\textwidth}
+\caption{Expanding Walk-Forward Splits and Date-Level Nifty 50 Volatility-Regime Shares (\%)}
+\label{tab:splits}
+\centering
+\fontsize{6.1}{7.0}\selectfont
+\setlength{\tabcolsep}{1.8pt}
+\input{tables/tab_splits.tex}
+\par\vspace{1.5pt}\raggedright\fontsize{5.8}{6.6}\selectfont
+$^*$Split 6 (2025 H1) has 1,815/1,755/1,680/1,530 valid stock-days ($h{=}1/5/10/20$). Tertiles fit strictly on pre-test Nifty 50 20d realized volatility.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.56\textwidth}
+\caption{Reconciled Model and Combiner Inventory (Track B Legacy \& Track A Audit)}
+\label{tab:models}
+\centering
+\fontsize{6.2}{7.1}\selectfont
+\setlength{\tabcolsep}{2.2pt}
+\input{tables/tab_models.tex}
+\par\vspace{1.5pt}\raggedright\fontsize{5.8}{6.6}\selectfont
+$^\dagger$NB04 and NB06 source code patched post-audit; archived CSVs predate patches (Sec.~VI-C). Base36 holds 35 actual features.
+\end{minipage}
+\end{table*}
+
+Across the three Track A notebook archives (NB04 recurrent models, NB05 tabular models, and NB06 PyTorch/CatBoost models), predictions align identically on 81,060 unique stock-date-horizon keys (20,385 / 20,325 / 20,250 / 20,100 rows for $h=1/5/10/20$) with zero duplicates or invalid scores. During our audit, we discovered that archived NB04 predictions used zero-fill imputation prior to scaling (and a per-slice volatility median for target scaling), while NB06's internal validation Spearman helper used tie-breaking \texttt{argsort} rather than average ranks. Both source notebooks were patched post-audit to match NB05's strictly inner-train median imputation and tie-fair \texttt{scipy.stats.rankdata}; however, the archived Kaggle prediction files evaluated here predate those patches because \texttt{tensorflow} and \texttt{catboost} are unavailable in the local CPU environment.
+
+\section{Models, Statistical Protocol, and Cost Basis}
+
+\subsection{Reconciled Model and Combiner Inventory}
+Table~\ref{tab:models} reports the reconciled inventory verified directly from saved prediction files. Track A comprises 24 unique base models across seven modeling families, one majority-class constant baseline (\texttt{Naive}, excluded from IC hypothesis tests), and 16 derived combiners: six in-notebook combiners (five equal-weight or fixed ensembles plus one inner-validation Ridge stack, \texttt{Stack\_Meta\_Ridge}), four two-notebook cross-family blends (\texttt{SuperEns\_*}), and six three-notebook combiners (four equal-weight \texttt{Mega\_*} ensembles plus two strictly causal expanding out-of-sample stacks, \texttt{OOS\_ShrunkIC\_Stack} and \texttt{OOS\_PosRidge\_Stack}). Track B preserves the legacy five-model directional suite on 44 unpurged features at $h=1,5$ for historical provenance.
+
+To test whether cross-sectional ranking objectives outperform regression losses independently of architecture, \texttt{ANN\_ResMLP\_CS} (Huber control) and \texttt{ANN\_RankMLP\_CS} share an identical 13,633-parameter residual MLP backbone. The ranking networks (\texttt{ANN\_RankMLP\_CS}, \texttt{TCN\_CS}, and \texttt{CS\_Transformer}) minimize a composite per-date loss over valid mask $m_{i,t}\in\{0,1\}$, demeaned predictions $\tilde{p}_{i,t}$, and demeaned targets $\tilde{y}_{i,t}$:
+\begin{align}
+  \mathcal{L}_{\mathrm{hyb}} &= 0.55\,\mathcal{L}_{\mathrm{IC}} + 0.30\,\mathcal{L}_{\mathrm{Huber}(\delta=1)} + 0.15\,\mathcal{L}_{\mathrm{LN}}, \label{eq:hybrid}\\
+  \mathcal{L}_{\mathrm{IC}} &= -\frac{1}{|\mathcal{V}|}\sum_{t\in\mathcal{V}} \frac{\sum_i \tilde{p}_{i,t}\tilde{y}_{i,t}}{\sqrt{(\sum_i \tilde{p}_{i,t}^2+\epsilon)(\sum_i \tilde{y}_{i,t}^2+\epsilon)}}, \nonumber\\
+  \mathcal{L}_{\mathrm{LN}} &= -\frac{1}{|\mathcal{V}|}\sum_{t\in\mathcal{V}}\sum_i m_{i,t}\,\mathrm{softmax}(y_t)_i\log\mathrm{softmax}(\hat{y}_t)_i, \nonumber
+\end{align}
+evaluated over dates $\mathcal{V}$ with at least three valid stocks and target variance exceeding $10^{-6}$ ($\epsilon{=}10^{-6}$).
+
+\subsection{Statistical Inference, DSR, and Power Analysis}
+For each model-horizon pair, we compute the daily cross-sectional Spearman rank IC series $\{c_t\}_{t=1}^T$ (with zero-fill sensitivity for constant-prediction collapse days). Standard errors use the Newey--West HAC estimator \cite{newey1987} with Bartlett kernel and bandwidth $L=\max(7,h{+}2)$ (i.e., 7, 7, 12, and 22 days):
+\begin{equation}
+  \widehat{\mathrm{Var}}_{\mathrm{NW}}(\bar{c}) = \frac{1}{T}\!\left[\hat{\gamma}_0 + 2\sum_{\ell=1}^{L}\!\left(1-\frac{\ell}{L+1}\right)\hat{\gamma}_\ell\right]. \label{eq:nw}
+\end{equation}
+Across all 96 base model-horizon tests, multiplicity is controlled via BH-FDR ($q{<}0.05$) \cite{benjamini1995} and Bonferroni ($\alpha/96$). Cross-horizon rank concordance uses tie-corrected Kendall's $W$ \cite{kendall1939}. Volatility-regime heterogeneity (15 representative models $\times$ 4 horizons = 60 tests) is evaluated with both asymptotic $\chi^2_2$ Cochran's $Q$ and a joint two-degree-of-freedom moving-block bootstrap Wald test ($B{=}1{,}000$, block length $\max(h{+}2,10)$) that preserves serial correlation, overlapping horizons, and calendar gaps.
+
+Portfolio selection bias across strategy grids is evaluated separately via the Deflated Sharpe Ratio \cite{bailey2014}:
+\begin{equation}
+  \mathrm{DSR} = \Phi\!\left(\frac{(\widehat{\mathrm{SR}}-\mathrm{SR}^*)\sqrt{T-1}}{\sqrt{1-\hat{\gamma}_3\widehat{\mathrm{SR}}+\frac{\hat{\gamma}_4-1}{4}\widehat{\mathrm{SR}}^2}}\right), \label{eq:dsr}
+\end{equation}
+where $\mathrm{SR}^* = \sqrt{\mathbb{V}[\{\widehat{\mathrm{SR}}_n\}]}\big[(1{-}\gamma)\Phi^{-1}(1{-}1/N)+\gamma\Phi^{-1}(1{-}1/(Ne))\big]$ with Euler's constant $\gamma{\approx}0.5772$. Crucially, we verify variance consistency across every pool, correcting an earlier mismatch by computing the true annualized information-ratio dispersion ($\mathrm{SD}{=}0.725$) across all 510 unique 28 bps, zero-cash configurations spanning all three strategy grids.
+
+Distinct from DSR (which penalizes search bias), we evaluate \textit{statistical power} to detect a true annualized alpha $\alpha$ at two-sided significance 0.05 and 80\% power: $\mathrm{MDE}_{80\%}=(z_{0.975}{+}z_{0.80})\cdot\mathrm{SE}(\hat{\alpha})$. To account for potential serial dependence in active returns of 20-day tranched portfolios, we report both Newey--West HAC standard errors (auto bandwidth $L{=}7$ and tranche-matched $L{=}20$) and moving-block bootstrap standard errors ($b{=}20$ and $b{=}40$ trading days, $B{=}2{,}000$ draws) alongside the legacy IID formula.
+
+\subsection{NSE Historical Statutory Costs and Portfolio Execution}
+All Track A portfolios execute via mark-to-market daily adjusted-close returns using permutation-invariant, tie-fair top-$k$ weighting and standard \textit{one-way} turnover ($0.5\sum_i|w_{i,t}-w_{i,t-1}|$). Sharpe ratios are reported both unadjusted (\texttt{Sh0}) and excess over a constant 6.0\% p.a.\ India T-bill proxy (\texttt{Sh6}). Earlier repository versions understated friction at 13 bps by applying STT to the sell leg alone. Table~\ref{tab:costs} documents the verified statutory NSE equity-delivery schedule from 2017 through June 2025, grounded in official circulars: Securities Transaction Tax (0.10\% on \textit{both} buy and sell legs throughout), uniform Indian Stamp Act duty (0.015\% buy-side effective July 1, 2020, replacing state-specific schedules such as Maharashtra's 0.01\% two-leg rate), NSE exchange charges (\texttt{NSE/FA/46730}, \texttt{56129}, \texttt{61137}, and \texttt{64232} implementing SEBI's ``true-to-label'' circular \texttt{SEBI/HO/MRD/TPD-1/P/CIR/2024/92}), SEBI turnover fees (0.0001\%/leg), Investor Protection Fund Trust (IPFT) contributions (recalibrated to INR~10/crore in April 2023; post-sample circular \texttt{NSE/FA/73061} rolled this back effective March 2026), and 18\% GST on taxable exchange, SEBI, and IPFT fees.
+
+\begin{table*}[!t]
+\caption{Verified Historical NSE Equity-Delivery Statutory Cost Schedule (bps, Zero Brokerage) and Standardized Audit Scenarios}
+\label{tab:costs}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\input{tables/tab_costs.tex}
+\par\vspace{2pt}\raggedright\scriptsize
+$^*$SEBI ``true-to-label'' circular \texttt{SEBI/HO/MRD/TPD-1/P/CIR/2024/92} (effective Oct.\ 1, 2024). Post-July 2020 exact statutory RT varied by only 0.09 bps (22.25--22.34 bps). Zerodha CDSL DP charge (equity delivery sell, per scrip per day sold) fell from INR~15.93 (INR~13.50 + 18\% GST) to INR~15.34 (INR~13.00 + 18\% GST; female primary holder INR~15.05) on Oct.\ 1, 2024. It is omitted from the percentage-only base backtests because it depends on rupee ticket size, and is modeled explicitly in Table~\ref{tab:cost_sens}.
+\end{table*}
+
+Because post-July 2020 statutory totals varied tightly between 22.25 and 22.34 bps, our primary backtest grid uses two explicitly labeled \textit{standardized cost scenarios} rather than claiming exact historical contract-note billing: \textbf{23 bps} denotes the estimated standardized statutory cost scenario (Oct.\ 2024 schedule rounded up, zero brokerage, ex-DP, ex-slippage), and \textbf{28 bps} denotes the primary effective cost scenario (23 bps statutory plus 5 bps assumed round-trip mid-to-fill slippage). Section~V-G directly compares this standardized scenario against the exact date-dependent circular schedule, 0--20 bps slippage, capped retail brokerage (0.03\% per leg, capped at INR~20/order plus GST), and Zerodha's CDSL DP fee across portfolio sizes from INR~1 lakh to INR~1 crore.
+
+\section{Empirical Results}
+
+\subsection{Track B Legacy Baseline and Calibration}
+Table~\ref{tab:trackb} summarizes the preserved unpurged five-model baseline re-evaluated using non-overlapping five-day windows, missing-return date filtering, and the 28 bps effective cost scenario. Two negative findings stand out. First, every probabilistic model posts a negative Brier Skill Score relative to base-rate climatology ($-0.0016$ to $-0.0098$ at 1d; $-0.0091$ to $-0.0242$ at 5d), log-loss worse than naive $\ln 2$, and negative return-space proxy $R^2$ ($-1.87$ to $-13.18$ at 1d), mirroring Indian equity results in \cite{barua2024}. Second, daily rebalancing erases attractive gross gains: XGBoost drops from 26.38\% gross to $-6.56\%$ net (32.94 pp/yr cost drag), Random Forest from 24.57\% to $-8.84\%$, and Logistic Regression from 13.85\% to $-14.08\%$. Lower-turnover five-day rebalancing restores positive net returns (1.16\%--15.77\%), yet no model beats the trivial majority-class \texttt{Naive} baseline (17.38\% at 5d; 18.29\% at 1d).
+
+\begin{table}[!t]
+\caption{Track B Unpurged Legacy Baseline (Split-Mean, 28 bps Effective Cost Scenario)}
+\label{tab:trackb}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{2.2pt}
+\input{tables/tab_trackb.tex}
+\par\vspace{1.5pt}\raggedright\fontsize{5.8}{6.6}\selectfont
+Negative BSS indicates worse calibration than constant base-rate climatology. Legacy CSVs coded 15 (1d) and 75 (5d) trailing missing returns as 0.0 (Brier diff.\ $\le 0.0004$). \texttt{Naive} emits hard 0/1 labels (LogLoss $\approx$16--17).
+\end{table}
+
+\subsection{Track A Cross-Sectional Skill and Horizon Concordance (RQ2)}
+Across all 96 base model-horizon tests (24 models $\times$ 4 horizons), 34/96 clear nominal $p{<}0.05$, \textbf{20/96 survive BH-FDR} ($q{<}0.05$, identical under zero-fill collapse sensitivity), and 10/96 survive Bonferroni ($\alpha/96$, all at 1d). Crucially, \textbf{18 of 24 one-day models} pass BH-FDR—accounting for 18 of the 20 total surviving tests—whereas 0/24 survive at 5 days, 1/24 at 10 days, and 1/24 at 20 days.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.84\textwidth]{figures/fig2_cs_ic_forest.pdf}
+\caption{Mean daily cross-sectional Spearman IC with 95\% Newey--West HAC confidence intervals for 20 representative Track A models across four horizons (2020--2025 H1 OOS). Filled markers pass BH-FDR $q{<}0.05$ across 96 tests (18/24 at 1d, 0/24 at 5d, 1/24 at 10d, 1/24 at 20d).}
+\label{fig:ic_forest}
+\end{figure*}
+
+\begin{table}[!t]
+\caption{Selected Track A Cross-Sectional Rank IC Results (Newey--West HAC, BH-FDR Across 96 Tests)}
+\label{tab:top_ic}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{2.2pt}
+\input{tables/tab_ic.tex}
+\par\vspace{1.5pt}\raggedright\fontsize{5.8}{6.6}\selectfont
+B = Bonferroni ($p{<}0.05/96$), F = BH-FDR ($q_{96}{<}0.05$), N = nominal $p{<}0.05$. ``Const'' counts days with identical predictions across all 15 stocks. At 10d, \texttt{XGB\_Cls\_Raw} collapsed on all 112 sessions in 2025 H1.
+\end{table}
+
+Fig.~\ref{fig:ic_forest} and Table~\ref{tab:top_ic} reveal a notable parsimony pattern: at 1 day, regularized linear and shallow tree models dominate (\texttt{ElasticNet\_CS} $+0.0346$, \texttt{LogReg\_CS} $+0.0339$, \texttt{RF\_Raw} $+0.0328$, \texttt{CatBoost\_Rank\_CS} $+0.0327$, \texttt{LGBM\_Cls\_CS} $+0.0321$; all positive in 6/6 splits), outperforming deeper sequence architectures (\texttt{CS\_Transformer} $+0.0264$, \texttt{ANN\_RankMLP\_CS} $+0.0241$, \texttt{GRU} $+0.0181$, \texttt{TCN} $+0.0103$, \texttt{LSTM} $+0.0093$). One-day \texttt{RF\_Raw} beats the zero-parameter two-day reversal heuristic by $+0.0145$ IC ($p{=}0.0151$), confirming incremental nonlinear signal over simple reversal. On the strictly controlled 13,633-parameter MLP loss comparison, the hybrid IC+ListNet objective beats Huber loss at 5 days ($+0.01035$, $p{=}0.0273$), but shows no significant advantage at 1, 10, or 20 days. At 10 and 20 days, the sole BH-FDR survivor is \texttt{XGB\_Cls\_Base36} ($+0.0390$ and $+0.0592$), which exhibits 51 and 8 constant-prediction days, respectively.
+
+Answering \textbf{RQ2}, cross-horizon model ranking concordance is only moderate: tie-corrected Kendall's $W{=}0.4565$ ($p{=}0.0091$, all 24 base models), $0.4787$ ($p{=}0.0070$, excluding the two collapsed XGBoost classifiers), and borderline non-significant $0.3866$ ($p{=}0.0523$) across the 22 ML models excluding heuristics. Pairwise rank correlation drops essentially to zero between 1-day and 10-day horizons ($\rho{=}0.0461$, $p{=}0.8307$).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/fig3_ensemble_and_corr.pdf}
+\caption{Cross-family prediction diversity and ensembling: (a) five-day Spearman rank correlation heatmap across tabular and neural families; (b) cross-sectional IC comparing the best single models against fixed Mega ensembles and strictly causal expanding OOS stacks.}
+\label{fig:ensemble}
+\end{figure*}
+
+Fig.~\ref{fig:ensemble} shows genuine five-day prediction diversity between trees and recurrent models (\texttt{RF\_Raw} vs.\ \texttt{LSTM} $\rho{=}0.3143$, vs.\ \texttt{GRU} $0.4190$), alongside strong collinearity among PyTorch ranking networks (0.85--0.87). Consistent with \cite{prata2024}, combining diverse families fails to yield statistically or economically superior outcomes: the five-day three-model blend \texttt{SuperEns\_Core3} ($+0.0356$) does not significantly beat its two-model tabular counterpart ($+0.0315$, $p{=}0.4461$), and across the 20-day tranched portfolio rule at 28 bps, every Mega ensemble and causal OOS stack returns 15.32\%--19.12\%—strictly below the best single models (21.15\%--21.16\%).
+
+\subsection{Volatility Regimes and Causal Routing (RQ1 and RQ3)}
+Stock-level volatility tertiles severely conflate market regimes with cross-sectional beta: from 2020 to 2024 under Split~1 thresholds, Bajaj Finance spends 56.7\% of sessions in the High-volatility bucket versus only 17.4\% for Hindustan Unilever. Switching to date-level Nifty 50 realized-volatility tertiles eliminates beta confounding but exposes severe calendar-year confounding (Fig.~\ref{fig:regime}a): 2020 contains 82.9\% High-volatility sessions (1.6\% Low), whereas 2023 contains 0.0\% High-volatility sessions (72.2\% Low).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/fig4_regime_confounding.pdf}
+\caption{Volatility-regime evaluation: (a) date-level Nifty 50 volatility tertile composition by test year highlights severe calendar-year confounding; (b) mean daily cross-sectional IC ($\pm$1 Newey--West SE) across regimes for representative models (MBB joint Wald test: 3/60 nominal $p{<}0.05$, 0/60 BH-FDR $q_{60}{<}0.05$).}
+\label{fig:regime}
+\end{figure*}
+
+Across 60 model-horizon regime-heterogeneity tests (Fig.~\ref{fig:regime}b), asymptotic Cochran's $Q$ flags only 2/60 nominal $p{<}0.05$ and \textbf{0/60 BH-FDR} ($\min q_{60}{=}0.713$), while the dependence-aware MBB joint Wald test flags 3/60 nominal (all at 10d) and \textbf{0/60 BH-FDR} ($\min q_{60}{=}0.720$). Thus, \textbf{RQ1} is not confirmed.
+
+For \textbf{RQ3}, strictly causal regime-conditional routing (2021--2025 H1, 28 bps) selects the best prior-split model per Nifty 50 volatility tertile using only purged historical OOS data. A hand-selected six-model family-winner pool adds $+0.33$ to $+1.63$ pp/yr over global \texttt{RF\_Raw}, but no active return clears significance (maximum Newey--West $t{=}+1.03$). Crucially, removing ex-post winner selection by routing over all 22 pre-specified ML models eliminates the longer-horizon advantage entirely ($+1.31$ and $+1.11$ pp at 1d/5d, but $-0.21$ and $-0.76$ pp at 10d/20d; maximum $t{=}+0.89$).
+
+\subsection{Decoupled Six-Protocol Leakage Ablation (RQ4)}
+Across 12 fixed model-horizon pairs (\{\texttt{LogReg\_Raw}, \texttt{RF\_Raw}, \texttt{XGB\_Cls\_Raw}\} $\times$ \{1, 5, 10, 20d\}), Table~\ref{tab:rq4} and Fig.~\ref{fig:rq4} isolate how distinct validation flaws distort performance relative to purged and embargoed walk-forward validation.
+
+\begin{table*}[!t]
+\centering
+\begin{minipage}[t]{0.52\textwidth}
+\caption{RQ4 Six-Protocol Leakage Ablation (12 Fixed Pairs vs.\ Clean WF)}
+\label{tab:rq4}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{1.8pt}
+\input{tables/tab_rq4.tex}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.46\textwidth}
+\caption{RQ6 Fixed-150 3-Seed XGBoost Ablation (Full-75 Minus Base-35)}
+\label{tab:ablation}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{1.8pt}
+\input{tables/tab_ablation.tex}
+\end{minipage}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/fig5_rq4_leakage_ablation.pdf}
+\caption{RQ4 leakage ablation averaged over Logistic Regression, Random Forest, and XGBoost: (a) mean ROC-AUC and (b) mean cross-sectional Spearman IC inflation relative to purged and embargoed walk-forward validation. Bidirectional cross-validation leakage escalates sharply with target overlap horizon $h$.}
+\label{fig:rq4}
+\end{figure*}
+
+Bidirectional random shuffling produces the largest distortion: on the date-matched 2020--2025 H1 sample, \texttt{Random\_5Fold\_Matched\_OOS} inflates ROC-AUC by $+0.0952$ on average (peaking at $+0.1817$ for 20d XGBoost: 0.7085 vs.\ 0.5268 purged). Notably, at 1 day, random shuffling simultaneously collapses cross-sectional IC to 0.0033--0.0076 (versus 0.0298--0.0341 clean) because same-date cross-stock market features allow trees to memorize aggregate index returns while corrupting relative stock rankings. Blocking same-date cross-stock leakage via \textbf{date-grouped five-fold cross-validation} (\texttt{Date\_GroupKFold\_OOS}) removes much of the one-day AUC inflation yet still leaks heavily at multi-day horizons via temporally bracketing training windows (mean $\Delta\mathrm{AUC}{=}+0.0656$, mean $\Delta\mathrm{IC}{=}+0.0530$, peaking at $+0.1507$). In contrast, omitting purging/embargo or leaking global scaler statistics inside an expanding walk-forward loop produces near-zero average distortion ($\overline{\Delta\mathrm{AUC}}{=}+0.0004$ and $+0.0005$; 7/12 pairs slightly negative for pure purge), with bias concentrated strictly inside the first $h$ boundary sessions after each split cut ($+0.014$ to $+0.052$ AUC at 5d/20d) rather than the split interior.
+
+\subsection{Early-Stopping Collapse and TreeSHAP Stability (RQ6)}
+Diagnostic inspection reveals severe early-stopping collapse in the archived \texttt{XGB\_Cls\_Raw} model: validation log-loss halts boosting at 1--6 trees on 379/1,355 days at 5d (all 245 sessions in 2023), 345/1,350 days at 10d (all 112 sessions in 2025 H1), and 413/1,340 days at 20d (244/246 sessions in 2024). That collapse creates an artificial $-0.04406$ IC deficit ($p{=}0.0035$) against \texttt{XGB\_Cls\_Base36} at 10 days that naively looks like feature-set harm. Re-running a collapse-free ablation with XGBoost fixed at 150 trees across three seeds (Table~\ref{tab:ablation}) removes all constant-prediction days and erases the effect: \textbf{0/8 tests survive BH-FDR} ($\min q_8{=}0.3832$ for 1d cross-sectional direction, $+0.01032$, nominal $p{=}0.0479$).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/fig6_shap_stability_and_targets.pdf}
+\caption{RQ6 TreeSHAP stability audit: (a) fixing XGBoost at 150 trees lifts tie-corrected cross-split Kendall's $W$ from 0.51--0.62 to 0.75--0.84 (raw direction) and 0.72--0.85 (cross-sectional excess); (b) five-day top-6 mean $|$SHAP$|$ features separate aggregate market drift (raw direction) from stock-relative liquidity and mean-reversion signals (CS excess).}
+\label{fig:shap}
+\end{figure*}
+
+Early-stopping collapse distorts interpretability identically (Fig.~\ref{fig:shap}). Under early stopping, a single split captures 34.9\% of total five-day TreeSHAP mass and cross-split Kendall's $W$ drops to 0.5147--0.6245. Fixing 150 trees lowers the maximum split mass share to 21.9\% and raises tie-corrected Kendall's $W$ to 0.7468--0.8385 (raw direction) and 0.7244--0.8485 (cross-sectional excess). Across volatility regimes, row-count-weighted Spearman correlations remain high (0.8624--0.9828 raw direction; 0.7997--0.9782 cross-sectional excess; legacy unweighted values: 0.9579--0.9935 and 0.8800--0.9855). Economically, target specification cleanly separates signal mechanisms: five-day raw-direction models rely on aggregate market context (Nifty 50 trend, volatility, and returns), whereas cross-sectional excess models shift to stock-relative signals (Amihud illiquidity $z$-score, idiosyncratic volatility, relative RSI, volatility ratio vs.\ market, and close location value).
+
+\subsection{Post-Cost Portfolio Performance, DSR, and Statistical Power (RQ5)}
+Table~\ref{tab:portfolio}, Fig.~\ref{fig:equity}, and Fig.~\ref{fig:cost_turn} evaluate whether predictive skill converts into executable investment performance. First, benchmark alignment matters substantially: over the 1,359-day one-day OOS window, the Nifty 50 price index (\^{}NSEI, ex-dividends) compounded at 14.79\%, an equal-weight 15-stock price-return portfolio compounded at 16.83\% ($+2.03$ pp/yr from equal weighting, constituent selection, and survivorship), and the corresponding dividend-reinvested total-return portfolio (\texttt{EW-15 TR}) compounded at 18.29\% ($+1.46$ pp/yr dividends). Comparing dividend-adjusted ML portfolios against a price-only index therefore overstates alpha by \textbf{$+3.49$ pp/yr} before any modeling begins.
+
+\begin{table*}[!t]
+\caption{Audited Post-Cost Portfolio Results (28 bps Effective Cost Scenario; Cash Benchmarks 0 bps; One-Way Turnover)}
+\label{tab:portfolio}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\input{tables/tab_portfolio.tex}
+\par\vspace{2pt}\raggedright\scriptsize
+Turn = annualized one-way turnover ($\times$/yr). $\alpha_{\mathrm{EW}}$ is measured against the date- and cash-matched \texttt{EW-15 TR} benchmark. NW $t_{7/20}$ reports Newey--West HAC $t$-statistics at auto bandwidth $L{=}7$ and tranche-matched $L{=}20$. DSR$_{\mathrm{uni}}$ uses the lenient unified-96 pool ($N{=}24$); DSR$_{\mathrm{full}}$ uses the NB05 294-strategy grid variance ($N{=}24$). Across all 510 unique 28 bps configs (pool IR SD $=0.725$), max DSR $=0.000$. $^*$20d \texttt{XGB\_Cls\_Base36} has 8 constant and 41.0\% tied days ($-1.15$ pp tie-first sensitivity).
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/fig7_equity_curves.pdf}
+\caption{Out-of-sample net equity curves and drawdowns at 28 bps effective RT cost (aligned to common 10-day evaluation window, January 2020--June 2025). High-turnover daily rebalancing collapses ($-4.3\%$ at 1d over full 1,359d window); 20-day tranched Top-5 portfolios track modestly above \texttt{EW-15 TR} without statistically significant alpha.}
+\label{fig:equity}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.79\textwidth]{figures/fig8_cost_turnover_dsr.pdf}
+\caption{Transaction-cost decay and turnover frontier: (a) Track B net CAGR across 0--50 bps RT cost showing 23 bps statutory and 28 bps effective scenarios; (b) Track A turnover versus 28 bps net CAGR across \texttt{CoreTilt\_Tr20} (1.9--2.9$\times$/yr), \texttt{Top5\_Tranche\_20d} (7.1--8.4$\times$/yr), and daily \texttt{EW\_Pos} (41--147$\times$/yr).}
+\label{fig:cost_turn}
+\end{figure*}
+
+The predictive-to-economic decoupling at one day is stark: although 18/24 one-day models survive BH-FDR on IC, daily equal-weight \texttt{1d Ensemble\_CS EW\_Pos} (86.1$\times$/yr one-way turnover) collapses to $-4.31\%$ net CAGR ($\alpha{=}-20.87\%$, NW $t{=}-7.91$). Staggered 20-day tranching (\texttt{Top5Tr20}) reduces turnover to 7.1--8.4$\times$/yr, lifting the strongest strategies modestly above \texttt{EW-15 TR}: 20d \texttt{XGB\_Cls\_Base36} returns 21.16\% ($\alpha{=}+2.74\%$, NW $t_{7/20}{=}+1.36/+1.40$) and 10d \texttt{LSTM\_Huber\_CS} returns 21.15\% ($\alpha{=}+2.73\%$, NW $t_{7/20}{=}+1.14/+1.28$). Volatility targeting (\texttt{VolTg6}, 6\% cash yield) reduces maximum drawdowns to roughly $-22.5\%$ to $-22.9\%$, mirroring the drawdown compression of volatility-targeted \texttt{EW-15} itself ($-23.40\%$, Sh6 0.75). Open-to-open versus close-to-close execution differs by at most 0.22 pp across all 28 bps candidates. Dollar-neutral long-short futures proxies (10 bps RT, 64 configs) range from $-0.80\%$ to $+4.55\%$.
+
+\textit{DSR versus statistical power:} These two tests answer distinct questions and must not be conflated. First, \textbf{DSR tests selection bias} across searched strategies: on the lenient unified-96 \texttt{Top5Tr20} pool ($N{=}24$), the maximum DSR is 0.398 (0.296 on NB05 \texttt{Top5Tr20} $N{=}24$; 0.231 with scale-consistent NW-adjusted IR; 0.007 on the full 294-strategy NB05 grid $N{=}24$; and \textbf{0.000} across all 510 unique 28 bps configs using the true variance pool, IR SD $=0.725$). No candidate approaches the 0.95 confidence threshold. Second, \textbf{statistical power measures sample-size sensitivity} regardless of search bias. Table~\ref{tab:power} and Fig.~\ref{fig:power_dp}(a) show that because daily active returns of 20d-tranched Top-5 portfolios are driven by largely unpredictable next-day innovations ($|\mathrm{ACF}|{\le}0.024$ at lags 1--20), Newey--West HAC and MBB standard errors closely track IID estimates: over 5.32 OOS years (tracking error 4.44\%), the 80\%-power MDE is \textbf{5.50 pp/yr} under NW-HAC ($L{=}20$; 17.9 yrs required for 3 pp/yr alpha) and \textbf{5.55 pp/yr} under MBB ($b{=}20$; 18.2 yrs; 95\% CI $[-1.01,+6.71]$ pp/yr), versus 5.40 pp/yr IID (17.2 yrs) and 5.67 pp/yr NW-auto ($L{=}7$; 19.0 yrs). Median HAC-based IC MDEs by horizon are 0.0224 (1d), 0.0363 (5d), 0.0482 (10d), and 0.0594 (20d).
+
+\begin{table*}[!t]
+\centering
+\begin{minipage}[t]{0.42\textwidth}
+\caption{Serial-Dependence-Adjusted Power Analysis (20d \texttt{XGB\_Cls\_Base36}, 5.32 Yrs, TE 4.44\%)}
+\label{tab:power}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{2.0pt}
+\input{tables/tab_power.tex}
+\par\vspace{1.5pt}\raggedright\fontsize{5.8}{6.6}\selectfont
+Two-sided $\alpha{=}0.05$, power $=80\%$. Active-return ACF: lag 1 $=+0.0021$, lag 5 $=-0.0016$, lag 10 $=-0.0065$, lag 20 $=-0.0238$. MBB $b{=}20$ 95\% CI for $+2.74$ pp alpha: $[-1.01, +6.71]$ pp/yr.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.56\textwidth}
+\caption{Sensitivity to Historical Circulars, Slippage, Brokerage, and CDSL DP Fees by Capital}
+\label{tab:cost_sens}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{2.2pt}
+\input{tables/tab_cost_sensitivity.tex}
+\par\vspace{1.5pt}\raggedright\fontsize{5.8}{6.6}\selectfont
+``Hist.'' applies exact dated NSE/Stamp/GST/IPFT rates and DP fees (INR~15.93 pre-Oct.\ 2024; INR~15.34 thereafter) to compounding equity. Full 504-row grid saved in repository.
+\end{minipage}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.83\textwidth]{figures/fig9_power_and_dp_drag.pdf}
+\caption{Sample-size power and retail execution constraints: (a) 80\%-power minimum detectable annual alpha versus OOS length under IID, Newey--West HAC ($L{=}7,20$), and moving-block bootstrap ($b{=}20$) estimators; (b) realized net CAGR of 20d-tranched Top-5 portfolios across initial capital sizes (INR~1L--1Cr) under historical NSE circulars, 5 bps slippage, CDSL DP charges, and optional 0.03\% (INR~20 cap) brokerage.}
+\label{fig:power_dp}
+\end{figure*}
+
+\subsection{Cost, Brokerage, Slippage, and Portfolio-Size Sensitivity}
+Table~\ref{tab:cost_sens} and Fig.~\ref{fig:power_dp}(b) evaluate 504 sensitivity paths comparing the standardized 23+5 bps scenario against the exact date-dependent historical circular schedule, slippage from 0 to 20 bps, capped retail brokerage (0.03\% capped at INR~20/order + GST), and Zerodha's CDSL DP fee (INR~15.93 pre-Oct.\ 2024; INR~15.34 thereafter) across capital sizes from INR~1 lakh to INR~1 crore.
+
+Two practical findings emerge. First, at institutional capital (INR~1 crore), the standardized 23+5 bps scenario closely matches exact historical circular billing including DP fees (20d \texttt{XGB\_Cls\_Base36}: 21.16\% standardized vs.\ 21.08\% historical + DP, only 0.12 pp/yr DP drag; 10d LSTM: 21.12\% vs.\ 21.15\%). Second, at small retail sizes, \textit{overlapping tranche rebalancing breaks down under fixed per-scrip DP charges}: because 20-day tranches emit small daily rebalance sells across multiple stocks, a INR~5 lakh account suffers 2.46 pp/yr DP drag (net CAGR 18.27\%, erasing any edge over \texttt{EW-15 TR}), while a INR~1 lakh account suffers \textbf{17.90 pp/yr} DP drag (240.0 bps effective RT, collapsing net CAGR from 21.16\% to 1.36\%, Sh6 $-0.15$; 0.45\% with retail brokerage). Under daily rebalancing (\texttt{1d Ensemble\_CS EW\_Pos}), INR~1 lakh accounts suffer 139.43 pp/yr DP drag and hit total account ruin ($-100.00\%$ CAGR).
+
+\section{Discussion, Gap Mapping, and Threats to Validity}
+
+\begin{table*}[!t]
+\caption{Research-Gap-to-Contribution Mapping and Remaining Limitations}
+\label{tab:gap_map}
+\centering
+\fontsize{6.3}{7.1}\selectfont
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.05cm}>{\raggedright\arraybackslash}p{3.05cm}>{\raggedright\arraybackslash}p{3.05cm}>{\raggedright\arraybackslash}p{4.30cm}>{\raggedright\arraybackslash}p{3.00cm}@{}}
+\toprule
+\textbf{Prior Literature Gap} & \textbf{Audit Approach} & \textbf{Verification Basis} & \textbf{Verified Empirical Evidence} & \textbf{Remaining Gap} \\
+\midrule
+0/20 purged WF; random $k$-fold common \cite{singh2022,shrivastav2022,zhang2025} & 6 expanding WF splits, $h{+}1$ purge + 5d embargo + 6-protocol ablation & Live splitter test + RQ4 ablation suite & 24/24 PASS; random matched-OOS $\Delta$AUC $+0.0952$; date-grouped $\Delta$IC $+0.0530$; unpurged WF $+0.0005$ & 15 stocks, 5.39 OOS yrs \\
+0/20 CS ranking, NW-HAC, or BH-FDR & CS excess target, 24 base models, 96 NW-HAC + BH-FDR tests & Aligned 81,060-key audit + pytest suite & 20/96 BH-FDR (18/24 at 1d); linear/tree beat DL at 1d; combiners fail to beat single best & Single-pipeline DL tuning \\
+1/20 regime test, no confounding check \cite{parker2025} & Date-level Nifty 50 tertiles, MBB Wald (60 tests), causal routing & Joint block bootstrap + expanding selection & 2020 = 82.9\% vs.\ 2023 = 0.0\% High; 0/60 BH-FDR ($\min q{=}0.72$); pre-spec routing loses at 10/20d & $\ge$18-yr multi-cycle panel \\
+0/20 collapse or SHAP audit & Collapse logs + fixed-150 3-seed ablation \& TreeSHAP & Fixed-tree re-run + tie-corrected $W$ & Spurious $-0.044$ gap $\to$ 0/8 BH-FDR; Kendall's $W$: 0.51--0.62 $\to$ 0.75--0.84 & LightGBM/CatBoost controls \\
+0/20 NSE statutory costs, DP, DSR, or power & Dated NSE circulars, 23/28 bps scenarios, DP/brok.\ grid, DSR, HAC/MBB power & Official circulars + 504-row sensitivity + 510-pool DSR & $+3.49$ pp PR/TR gap; INR 1L DP drag 17.90 pp/yr; max DSR 0.398 (0.000 all); MDE 5.50--5.55 pp/yr & Futures roll/SLB; tax; impact \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Contribution Relative to Prior Equity-Prediction Studies}
+Table~\ref{tab:gap_map} summarizes how this audit addresses recurring omissions in the 20 reviewed papers. Rather than claiming a novel forecasting architecture or profitable signal, our contribution is methodological and diagnostic: we show on Indian large-caps that statistically genuine short-horizon ranking skill (18/24 one-day models surviving BH-FDR) decouples completely from post-cost returns under two-sided STT, that fixed-size retail DP fees invalidate overlapping tranche rebalancing below roughly INR~25 lakh, and that apparent volatility-regime effects, feature-set losses, and ensemble gains frequently disappear under multiplicity control, fixed-tree collapse diagnostics, and causal out-of-sample routing.
+
+\subsection{Reproducibility and Artifact Availability}
+All experiments are governed by frozen YAML configurations, a SHA-256 provenance manifest recording dataset checksums, git commit hash, package versions, and random seeds, an automated 9-test \texttt{pytest} suite (including truncation-invariance causality verification of all 75 features, 24/24 real-data boundary checks, and NSE cost arithmetic), GitHub Actions continuous integration, and automated LaTeX table generation directly from saved CSV and JSON outputs. Pinned environment specifications are provided separately for the local CPU environment and Kaggle GPU notebooks. Because archived model prediction CSVs range from 20 to 107 MB each, they are excluded from Git tracking; fresh clones can verify core tests and regenerate NB05 locally, whereas reproducing full 24-model audits requires rerunning patched NB04/NB06 on GPU or retrieving the archived CSVs matching the manifest checksums.
+
+\subsection{Threats to Validity and Remaining Limitations}
+Six limitations bound the interpretation of these findings:
+\begin{enumerate}
+  \item \textbf{Survivorship Bias and Benchmark Availability:} Applying 15 surviving 2025 Nifty large-caps retrospectively introduces survivorship bias that is partially reflected in the $+2.03$ pp/yr gap between \texttt{EW-15 PR} and Nifty 50 PR. Because Yahoo Finance lacks official Nifty 50 TRI and historical constituent archives, exact survivorship-free attribution requires licensed or official NSE historical data.
+  \item \textbf{Cross-Sectional Breadth and Statistical Power:} Fifteen stocks limit Spearman resolution (generating ties on 38.5\%--85.3\% of tree/ensemble days), and 5.32--5.39 OOS years cannot resolve realistic annual alphas of 2--3 pp/yr at 80\% power (requiring $\approx$17.9--18.2 years under HAC/MBB estimators).
+  \item \textbf{Cross-Notebook Asymmetries and Unreproduced Patches:} Track A spans three training notebooks (NB04 Keras, NB05 local scikit-learn/XGB/LGBM, NB06 Kaggle PyTorch/CatBoost) rather than a single unified tuning harness. Although NB04 and NB06 source code was patched post-audit, their archived prediction CSVs predate those patches and could not be retrained locally due to missing \texttt{tensorflow}/\texttt{catboost} binaries. Similarly, legacy Track B CSVs under \texttt{artifacts/kaggle/} cannot be reproduced verbatim by patched baseline notebooks.
+  \item \textbf{Third-Party Data Quality:} OHLCV series derive solely from Yahoo Finance without official NSE bhavcopy reconciliation; the March 18, 2025 stale bar affected 14/15 tickers (max $|\Delta\mathrm{IC}|{=}0.00501$).
+  \item \textbf{Omitted Market-Structure Frictions:} Short-selling borrow fees, futures roll/margin costs, capital gains taxation, market impact beyond mid-to-fill slippage, and an untouched post-June 2025 holdout are omitted. Likewise, the 6.0\% p.a.\ risk-free rate is a constant proxy rather than the historical RBI T-bill curve.
+  \item \textbf{Feature and Model Scope:} All inputs derive from daily price-volume histories (no fundamentals, limit-order-book microstructure, options implied volatility, FII/DII flows, or timestamped news). Fixed-tree collapse controls were run for XGBoost only, not LightGBM or CatBoost.
+\end{enumerate}
+
+\section{Conclusion and Future Work}
+This study presented a leakage-controlled, statistically audited, and cost-aware evaluation of horizon- and regime-specific machine learning on the National Stock Exchange of India (2015--2025 H1; 2020--2025 H1 out-of-sample). Six verified findings emerge: (1) modest short-horizon cross-sectional ranking skill survives Newey--West HAC and BH-FDR control (18/24 one-day models, contributing 18 of 20/96 surviving tests overall), led by regularized linear and shallow tree models rather than deep sequence networks; (2) cross-horizon ranking concordance is only moderate ($W{=}0.4565$; borderline non-significant across ML models alone), and none of the 16 derived ensembles or stacks beats the best single model net of costs; (3) volatility regimes are confounded with calendar year, yielding 0/60 BH-FDR heterogeneity tests and inconclusive causal regime routing; (4) random shuffling and date-grouped cross-validation severely inflate performance ($+0.066$ to $+0.095$ mean AUC), whereas unpurged expanding walk-forward boundaries cause modest mean bias concentrated near split edges; (5) early-stopping collapse distorts naive feature ablations and TreeSHAP stability, both restored by fixed-tree controls; and (6) India's standardized 28 bps effective delivery cost destroys daily-rebalanced strategies, fixed depository charges severely penalize small retail tranche accounts (17.90 pp/yr drag at INR~1 lakh), no strategy survives multiple-testing-adjusted DSR screening (max 0.398; 0.000 across all 510 configs), and 5.32 OOS years lack 80\% power below 5.50--5.55 pp/yr alpha.
+
+Future work should acquire point-in-time Nifty 100/200 NSE bhavcopy archives including delisted securities and the official Nifty 50 TRI, extend evaluation to multi-cycle panels spanning at least 18 years (or cross-market equivalents), retrain patched NB04 and NB06 inside one unified GPU pipeline with fixed-tree controls for all boosting families, replace constant cash proxies with historical RBI Treasury-bill yields, add batched non-overlapping retail execution to avoid DP fee drag, and evaluate strictly timestamped alternative data on an untouched post-June 2025 holdout.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

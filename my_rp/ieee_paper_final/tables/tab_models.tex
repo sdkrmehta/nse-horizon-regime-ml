@@ -1,0 +1,18 @@
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{3.4cm}@{}}
+\toprule
+\textbf{Track / Family} & \textbf{Models (Exact Count)} & \textbf{Objective / Key Setup} \\
+\midrule
+Track B ($h$=1,5) & Naive, LogReg, RF, XGB, LSTM (5) & Unpurged legacy 44-feat raw direction; single seed 42 \\
+Heuristics (A) & Reversal2d, Mom20d (2) & Zero-param trailing $-r_{t-2}$, $+r_{t-20}$ \\
+Linear (A) & LogReg\_Raw, LogReg\_CS, Ridge\_CS, ElasticNet\_CS (4) & L2 / ElasticNet; \texttt{inner\_tr} median + scaler \\
+Bagging (A) & RF\_Raw, ExtraTrees\_CS (2) & Shallow regularized forest ensembles \\
+Boosting (A) & XGB (5: Cls Raw/CS/Base36, Huber, Rank), LGBM (2: Cls, Huber), CatBoost (3: Cls, Huber, Rank) (10) & Logloss, Huber, LambdaMART/YetiRank; ES on inner val \\
+RNN (NB04) & LSTM\_Huber\_CS, GRU\_Huber\_CS (2) & Keras, $T{=}20$, 48$\to$24, Huber $\delta{=}1$, 3 seeds$^\dagger$ \\
+Deep (NB06) & ResMLP, RankMLP, TCN, CS-Transformer (4) & PyTorch, AdamW, 5 seeds; Huber vs.\ hybrid IC+ListNet$^\dagger$ \\
+Constant (NB05) & Naive (1) & Majority-class constant baseline (excl.\ from IC tests) \\
+In-NB combiners & 5 ensembles + 1 inner-val stack (6) & SeqBlend, Ensemble\_CS, Ens\_NN/TabNew/AllFam, Stack\_Meta\_Ridge \\
+Cross-NB combiners & 4 SuperEns + 4 Mega + 2 OOS stacks (10) & Equal-wt.\ rank blends; expanding shrunk-IC / pos.-Ridge \\
+\midrule
+\textbf{Track A Total} & \textbf{24 base + 1 Naive + 16 combiners} & \textbf{13 fixed ensembles/blends, 3 stacks} \\
+\bottomrule
+\end{tabular}
